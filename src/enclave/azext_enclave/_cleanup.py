@@ -185,6 +185,18 @@ def finalize(directory: Path, state: dict) -> dict:
     except (CLIError, OSError, KeyboardInterrupt) as error:
         _record_failure(directory, state, error)
         raise
+    lock = directory.parent / (directory.name + '.lock')
+    try:
+        # Destroy still holds this lock; old commands recheck the removed directory before acting.
+        # Generated instance names are not intentionally reused. Never remove the shared host lock.
+        if lock.exists() or lock.is_symlink():
+            _regular_file(lock)
+            lock.unlink()
+            sync_directory(directory.parent)
+    except (CLIError, OSError) as error:
+        raise CLIError('Instance {} was removed, but lock cleanup failed at {}: {}. '
+                       'Inspect this lock path; the instance is no longer available for destroy.'.format(
+                           directory.name, lock, error)) from error
     return {
         'name': directory.name, 'status': 'destroyed',
         'log_disposition': 'archived' if archive is not None else 'discarded',
