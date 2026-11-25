@@ -41,7 +41,7 @@ class EnclaveCommandTest(unittest.TestCase):
             'enclave create': {'cmd', 'dependency_bundle', 'application', 'init_script', 'workspace',
                                'output_file', 'signing_key', 'keep_intermediates', 'force', 'yes'},
             'enclave launch': {'name_prefix', 'igvm', 'openvmm', 'timeout', 'allow_untested_runtime', 'force', 'yes'},
-            'enclave destroy': {'name', 'timeout', 'no_logs'},
+            'enclave destroy': {'name', 'timeout', 'discard_logs'},
         }
         for command in ('enclave setup', 'enclave create', 'enclave launch', 'enclave destroy'):
             with self.subTest(command=command):
@@ -136,7 +136,7 @@ class EnclaveCommandTest(unittest.TestCase):
                       'archive_path': None, 'removal_outcome': 'removed'}
             with patch('azext_enclave._lifecycle.destroy', return_value=result) as destroy:
                 code = cli.invoke(
-                    ['enclave', 'destroy', '--name', name, '--no-logs', '--output', 'json'], out_file=output)
+                    ['enclave', 'destroy', '--name', name, '--discard-logs', '--output', 'json'], out_file=output)
             self.assertEqual(code, 0, str(cli.result.error))
             self.assertEqual(json.loads(output.getvalue()), result)
             destroy.assert_called_once_with(name, 30, True)

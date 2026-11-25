@@ -102,7 +102,7 @@ def _inventory(directory: Path, expected: object) -> Tuple[str, ...]:
             os.close(descriptor)
         except FileNotFoundError as error:
             if name in expected:
-                raise CLIError('Expected log is missing: {}. Restore it or explicitly retry with --no-logs.'.format(
+                raise CLIError('Expected log is missing: {}. Restore it or explicitly retry with --discard-logs.'.format(
                     path)) from error
             logger.warning('Log was not created during this launch: %s', path)
         else:
@@ -151,7 +151,7 @@ def finalization_error(directory: Path, state: dict, error: BaseException) -> CL
         action = 'Cleanup progress is ambiguous. Manual cleanup is required; inspect these paths before deleting anything.'
     else:
         action = ('Resolve the error and retry az enclave destroy --name {}; '
-                  'use --no-logs only to explicitly discard unarchived logs.').format(directory.name)
+                  'use --discard-logs only to explicitly discard unarchived logs.').format(directory.name)
     return CLIError(
         'Destroy finalization incomplete for {}: {}. Shutdown/removal must not be inferred from this failure. '
         'Last known status: {}; cleanup phase: {}; log disposition: {}.{} '

@@ -79,5 +79,5 @@ helps['enclave destroy'] = """
       - name: Destroy a local instance.
         text: sudo az enclave destroy --name demo-01234567-89ab-4cde-8fab-0123456789ab
       - name: Destroy an instance and discard its unarchived logs.
-        text: sudo az enclave destroy --name demo-01234567-89ab-4cde-8fab-0123456789ab --no-logs
+        text: sudo az enclave destroy --name demo-01234567-89ab-4cde-8fab-0123456789ab --discard-logs
 """

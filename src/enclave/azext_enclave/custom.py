@@ -103,10 +103,10 @@ def launch_enclave(igvm: str, name_prefix: str = 'enclave', openvmm: str = 'open
         raise CLIError('Unable to launch Enclave instance: {}'.format(error)) from error
 
 
-def destroy_enclave(name: str, timeout: float = 30, no_logs: bool = False) -> dict:
+def destroy_enclave(name: str, timeout: float = 30, discard_logs: bool = False) -> dict:
     """Delegate instance teardown and translate filesystem/record errors for Azure CLI users."""
     from ._lifecycle import destroy
     try:
-        return destroy(name, timeout, no_logs)
+        return destroy(name, timeout, discard_logs)
     except (OSError, ValueError, KeyError) as error:
         raise CLIError('Unable to destroy Enclave instance: {}'.format(error)) from error

@@ -228,11 +228,11 @@ instance data. Run on the same L1 host::
 By default only ``com1.log``, ``openvmm.log`` and ``supervisor.log`` are copied
 to ``/var/log/enclave/<full-name>/``.
 
-Use ``--no-logs`` to explicitly discard logs as well::
+Use ``--discard-logs`` to explicitly discard logs as well::
 
     sudo env AZURE_CONFIG_DIR=/root/.azure-enclave \
         AZURE_EXTENSION_DIR="$AZURE_EXTENSION_DIR" \
-        "$ENCLAVE_VENV/bin/az" enclave destroy --name "$ENCLAVE_NAME" --no-logs
+        "$ENCLAVE_VENV/bin/az" enclave destroy --name "$ENCLAVE_NAME" --discard-logs
 
 The default timeout is 30 seconds; change it with ``--timeout``. Cleanup has
 additional bounded grace periods. Failed destruction is not confirmation

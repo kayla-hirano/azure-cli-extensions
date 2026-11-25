@@ -354,13 +354,13 @@ class LifecycleTest(LinuxFilesystemTest):
         """Keep failed destruction explicit and retryable instead of claiming cleanup succeeded."""
         self.prepare_destroy()
         self.client.call.side_effect = CLIError('RPC unavailable')
-        for no_logs in (False, True):
-            with self.subTest(no_logs=no_logs), \
+        for discard_logs in (False, True):
+            with self.subTest(discard_logs=discard_logs), \
                     patch('azext_enclave._lifecycle.alive', return_value=True), \
                     patch('azext_enclave._lifecycle.Path.is_socket', return_value=True), \
                     patch('azext_enclave._lifecycle._stop_runtime') as stop:
                 with self.assertRaisesRegex(CLIError, 'retained for retry'):
-                    _lifecycle.destroy('demo', no_logs=no_logs)
+                    _lifecycle.destroy('demo', discard_logs=discard_logs)
                 stop.assert_not_called()
         _lifecycle.finalize.assert_not_called()
         _lifecycle.host_lock.assert_not_called()
@@ -370,13 +370,13 @@ class LifecycleTest(LinuxFilesystemTest):
 
     def test_busy_host_lock_blocks_finalization(self):
         self.prepare_destroy()
-        for no_logs in (False, True):
-            with self.subTest(no_logs=no_logs), \
+        for discard_logs in (False, True):
+            with self.subTest(discard_logs=discard_logs), \
                     patch.object(_lifecycle, 'alive', return_value=False), \
                     patch.object(_lifecycle, '_stop_runtime'), \
                     patch.object(_lifecycle, 'host_lock', side_effect=CLIError('Host-wide lock is busy')):
                 with self.assertRaisesRegex(CLIError, 'finalization incomplete.*Host-wide lock is busy'):
-                    _lifecycle.destroy('demo', no_logs=no_logs)
+                    _lifecycle.destroy('demo', discard_logs=discard_logs)
         _lifecycle.finalize.assert_not_called()
         self.assertTrue((self.directory / 'instance.json').exists())
 
@@ -602,7 +602,7 @@ class LifecycleTest(LinuxFilesystemTest):
         self.prepare_destroy()
         _instance.write_record(self.directory / 'runtime.json', {})
         with self.assertRaisesRegex(CLIError, 'shutdown cannot be confirmed'):
-            _lifecycle.destroy('demo', no_logs=True)
+            _lifecycle.destroy('demo', discard_logs=True)
         self.client.call.assert_not_called()
         _lifecycle.finalize.assert_not_called()
 

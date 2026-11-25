@@ -53,5 +53,5 @@ def load_arguments(self, _):
     with self.argument_context('enclave destroy') as context:
         context.argument('name', options_list=['--name', '-n'], required=True,
                          help='Full immutable <prefix>-<guid> name returned by launch. Prefixes are not resolved.')
-        context.argument('no_logs', action='store_true',
+        context.argument('discard_logs', action='store_true',
                          help='Discard this run\'s unarchived logs instead of retaining them.')

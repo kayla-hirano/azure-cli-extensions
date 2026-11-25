@@ -420,7 +420,7 @@ def _shutdown_runtime(directory: Path, process: dict, deadline: float) -> None:
             logger.debug('OpenVMM exited before acknowledging Quit: %s', error)
 
 
-def _prepare_destroy(directory: Path, name: str, no_logs: bool) -> Tuple[dict, dict]:
+def _prepare_destroy(directory: Path, name: str, discard_logs: bool) -> Tuple[dict, dict]:
     """Load validated ownership and persist the log policy before attempting shutdown."""
     check_private(directory)
     try:
@@ -447,7 +447,7 @@ def _prepare_destroy(directory: Path, name: str, no_logs: bool) -> Tuple[dict, d
         logger.warning('Recovering the missing supervisor identity from the owned runtime record: %s', runtime_path)
         state['supervisor'] = supervisor
         write_record(directory / 'instance.json', state)
-    policy = 'discard' if no_logs else state.get('log_policy', 'retain')
+    policy = 'discard' if discard_logs else state.get('log_policy', 'retain')
     if policy not in ('retain', 'discard'):
         raise CLIError('Invalid persisted log policy; retain state for manual recovery: {}'.format(directory))
     state['log_policy'] = policy
@@ -489,7 +489,7 @@ def _shutdown_instance(directory: Path, state: dict, runtime: dict, timeout: flo
     write_record(directory / 'instance.json', state)
 
 
-def destroy(name: str, timeout: float = 30, no_logs: bool = False,
+def destroy(name: str, timeout: float = 30, discard_logs: bool = False,
             *, retain_logs: bool = False) -> dict:
     """Confirm shutdown, retain logs unless explicitly discarded, and release instance state."""
     require_host(timeout)
@@ -502,7 +502,7 @@ def destroy(name: str, timeout: float = 30, no_logs: bool = False,
     with instance_lock(directory):
         if not directory.exists():
             raise CLIError('Enclave instance not found: {}'.format(name))
-        state, runtime = _prepare_destroy(directory, name, no_logs)
+        state, runtime = _prepare_destroy(directory, name, discard_logs)
         if retain_logs:
             # Replacement preserves diagnostics even if an earlier destroy requested discarding logs.
             state['log_policy'] = 'retain'

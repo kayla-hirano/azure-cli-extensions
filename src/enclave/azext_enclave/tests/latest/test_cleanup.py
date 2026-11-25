@@ -77,8 +77,8 @@ class CleanupTest(LinuxFilesystemTest):
         path.write_bytes(data)
         path.chmod(0o600)
 
-    def finalize(self, no_logs=False):
-        if no_logs:
+    def finalize(self, discard_logs=False):
+        if discard_logs:
             self.state['log_policy'] = 'discard'
         return _cleanup.finalize(self.directory, self.state)
 
@@ -121,7 +121,7 @@ class CleanupTest(LinuxFilesystemTest):
 
     def test_discard_needs_no_archive_access_and_removes_evidence(self):
         with patch.object(_cleanup, 'archive_path', side_effect=AssertionError('Archive storage must not be accessed')):
-            result = self.finalize(no_logs=True)
+            result = self.finalize(discard_logs=True)
         self.assertEqual(result['log_disposition'], 'discarded')
         self.assertIsNone(result['archive_path'])
         self.assertFalse(self.archive_root.exists())
@@ -131,11 +131,11 @@ class CleanupTest(LinuxFilesystemTest):
 
     def test_missing_expected_log_retains_state_until_explicit_discard(self):
         (self.directory / 'com1.log').unlink()
-        with self.assertRaisesRegex(CLIError, 'Expected log is missing.*--no-logs'):
+        with self.assertRaisesRegex(CLIError, 'Expected log is missing.*--discard-logs'):
             self.finalize()
         self.assertTrue(self.directory.exists())
         self.assertFalse(self.archive_root.exists())
-        self.assertEqual(self.finalize(no_logs=True)['log_disposition'], 'discarded')
+        self.assertEqual(self.finalize(discard_logs=True)['log_disposition'], 'discarded')
 
     def test_failed_launch_legitimate_absence_and_empty_logs(self):
         self.state['expected_logs'] = ['supervisor.log']
@@ -161,10 +161,10 @@ class CleanupTest(LinuxFilesystemTest):
         self.assertFalse(self.archive.exists())
         staging = _cleanup.staging_path(self.archive)
         self.assertTrue(staging.is_dir())
-        for no_logs in (False, True):
-            with self.subTest(no_logs=no_logs), self.mock_destroy() as client:
+        for discard_logs in (False, True):
+            with self.subTest(discard_logs=discard_logs), self.mock_destroy() as client:
                 with self.assertRaisesRegex(CLIError, 'ambiguous.*Manual cleanup is required') as raised:
-                    _lifecycle.destroy(self.name, no_logs=no_logs)
+                    _lifecycle.destroy(self.name, discard_logs=discard_logs)
                 client.assert_not_called()
                 for detail in ('archiving', 'disk full', str(self.directory), str(self.archive), str(staging)):
                     self.assertIn(detail, str(raised.exception))
@@ -231,14 +231,14 @@ class CleanupTest(LinuxFilesystemTest):
         self.assertEqual((self.archive / 'com1.log').read_bytes(), b'com1.log\n')
         with self.mock_destroy():
             with self.assertRaisesRegex(CLIError, 'log disposition: archived.*Manual cleanup is required'):
-                _lifecycle.destroy(self.name, no_logs=True)
+                _lifecycle.destroy(self.name, discard_logs=True)
         self.assertEqual((self.archive / 'com1.log').read_bytes(), b'com1.log\n')
         self.assertTrue((self.directory / 'instance.json').exists())
 
     def test_interrupted_discard_preserves_policy_and_requires_manual_cleanup(self):
         with patch.object(_cleanup, '_remove_instance', side_effect=PermissionError('Cannot remove yet')):
             with self.assertRaises(PermissionError):
-                self.finalize(no_logs=True)
+                self.finalize(discard_logs=True)
         saved = _instance.read_record(self.directory / 'instance.json')
         self.assertEqual(saved['log_policy'], 'discard')
         self.assertEqual(saved['log_disposition'], 'discard-requested')
@@ -268,13 +268,13 @@ class CleanupTest(LinuxFilesystemTest):
                 remove.assert_not_called()
                 self.assertTrue((self.directory / 'com1.log').exists())
 
-    def test_destroy_no_logs_resolves_policy_before_finalization(self):
+    def test_destroy_discard_logs_resolves_policy_before_finalization(self):
         cli = create_cli(str(self.base / 'cli-config'))
         output = io.StringIO()
         with self.mock_destroy(), \
                 patch.object(_cleanup, 'archive_path', side_effect=AssertionError('Archive storage must not be accessed')):
             code = cli.invoke(
-                ['enclave', 'destroy', '--name', self.name, '--no-logs', '--output', 'json'], out_file=output)
+                ['enclave', 'destroy', '--name', self.name, '--discard-logs', '--output', 'json'], out_file=output)
         self.assertEqual(code, 0, str(cli.result.error))
         self.assertEqual(json.loads(output.getvalue()), {
             'name': self.name, 'status': 'destroyed', 'log_disposition': 'discarded',
@@ -284,11 +284,11 @@ class CleanupTest(LinuxFilesystemTest):
         self.assertFalse(self.directory.exists())
 
     def test_busy_host_lock_preserves_logs_and_state(self):
-        for no_logs in (False, True):
-            with self.subTest(no_logs=no_logs), self.mock_destroy(), \
+        for discard_logs in (False, True):
+            with self.subTest(discard_logs=discard_logs), self.mock_destroy(), \
                     patch.object(_lifecycle, 'host_lock', side_effect=CLIError('Host lock is busy')):
                 with self.assertRaisesRegex(CLIError, 'Host lock is busy'):
-                    _lifecycle.destroy(self.name, no_logs=no_logs)
+                    _lifecycle.destroy(self.name, discard_logs=discard_logs)
                 self.assertFalse(self.archive_root.exists())
                 for name in _cleanup.LOG_NAMES:
                     self.assertEqual((self.directory / name).read_bytes(), (name + '\n').encode())
@@ -322,7 +322,7 @@ class CleanupTest(LinuxFilesystemTest):
     def test_unexpected_files_block_removal_without_deleting_them(self):
         self.write('unexpected.txt', b'preserve')
         with self.assertRaisesRegex(CLIError, 'Unexpected instance entry'):
-            self.finalize(no_logs=True)
+            self.finalize(discard_logs=True)
         self.assertTrue((self.directory / 'response.json').exists())
         self.assertTrue((self.directory / 'unexpected.txt').exists())
 
@@ -336,7 +336,7 @@ class CleanupTest(LinuxFilesystemTest):
                 'name': self.name, 'status': 'destroyed', 'log_disposition': 'archived',
                 'archive_path': str(self.archive), 'removal_outcome': 'removed',
             })
-            code = cli.invoke(['enclave', 'destroy', '--name', self.name, '--no-logs'], out_file=io.StringIO())
+            code = cli.invoke(['enclave', 'destroy', '--name', self.name, '--discard-logs'], out_file=io.StringIO())
             self.assertNotEqual(code, 0)
             self.assertIn('Enclave instance not found', str(cli.result.error))
         client.assert_not_called()
@@ -353,7 +353,7 @@ class CleanupTest(LinuxFilesystemTest):
                     state_path.write_bytes(contents)
                 with self.mock_destroy() as client, patch.object(_lifecycle, '_shutdown_instance') as shutdown:
                     with self.assertRaisesRegex(CLIError, 'ambiguous.*Manual cleanup is required'):
-                        _lifecycle.destroy(self.name, no_logs=True)
+                        _lifecycle.destroy(self.name, discard_logs=True)
                     shutdown.assert_not_called()
                     client.assert_not_called()
                 self.assertTrue((self.directory / 'com1.log').exists())
@@ -365,7 +365,7 @@ class CleanupTest(LinuxFilesystemTest):
         staging.mkdir(mode=0o700, parents=True)
         with self.mock_destroy() as client, patch.object(_lifecycle, '_shutdown_instance') as shutdown:
             with self.assertRaisesRegex(CLIError, 'Enclave instance not found'):
-                _lifecycle.destroy(self.name, no_logs=True)
+                _lifecycle.destroy(self.name, discard_logs=True)
         shutdown.assert_not_called()
         client.assert_not_called()
         self.assertTrue(staging.is_dir())
@@ -386,7 +386,7 @@ class CleanupTest(LinuxFilesystemTest):
         saved = _instance.read_record(self.directory / 'instance.json')
         self.assertNotIn('cleanup_phase', saved)
         self.assertEqual(saved['cleanup_error'], 'Log cannot be read')
-        self.assertEqual(self.finalize(no_logs=True)['log_disposition'], 'discarded')
+        self.assertEqual(self.finalize(discard_logs=True)['log_disposition'], 'discarded')
 
     def test_copy_failure_preserves_originals_and_reports_failure(self):
         def fail_copy(_source, target):
@@ -423,7 +423,7 @@ class CleanupTest(LinuxFilesystemTest):
             unlink(path)
 
         with patch.object(Path, 'unlink', autospec=True, side_effect=track_unlink):
-            self.finalize(no_logs=True)
+            self.finalize(discard_logs=True)
         self.assertEqual(removed[-1], 'instance.json')
         self.assertFalse(self.directory.exists())
 
