@@ -9,8 +9,7 @@ Initial set up for development environment
 ------------------------------------------
 
 Use Azure Linux 3.0 L1 with a compatible kernel exposing ``/dev/mshv``.
-Have Python 3.12 with pip/venv, git, sudo, and a checkout containing Enclave ready.
-No Azure login is required.
+Have Python 3.12 with pip/venv, git, and sudo. Make sure this repo has been cloned locally.
 
 Run the developer bootstrap as your normal user, adjusting the paths if needed::
 
@@ -58,9 +57,9 @@ Testing extension using a wheel (.whl)
 Install a trusted Enclave wheel to use or test a packaged version of the
 extension. The target host does not need a development venv, azdev or a
 source checkout. This tests the packaged artifact rather than editable
-source; it does not change Enclave's prototype status or attestation limitations.
+source.
 
-On the development machine, activate the development venv and build the extension::
+On the development machine, activate the venv and build the extension::
 
     export ENCLAVE_REPO="$HOME/azure-cli-extensions"
     export ENCLAVE_VENV="$HOME/.venvs/enclave-dev"
@@ -71,19 +70,17 @@ On the development machine, activate the development venv and build the extensio
 
     azdev extension build enclave
 
-The ``bootstrap-dev.sh`` installs azdev, setuptools and wheel, configures the repository,
-and registers Enclave in the development environment. If that environment is
+If the development venv is
 already set up and its dependencies have not changed, skip the bootstrap command
-and source the activation script before building. Root extension registration
-and ``az enclave setup`` are not required to build the wheel.
+and run only ``activate-enclave.sh``.
 
 Copy the resulting ``.whl`` to the target host.
 
-To test the wheel on the same machine as the development venv, first stop
+*Note: To test the wheel on the same machine as the development venv, first stop
 any Enclave-managed instance and run ``deactivate`` to stop the venv. Make sure to
-use the standard system-installed ``az`` when testing the wheel, not ``$ENCLAVE_VENV/bin/az``.
+use the standard system-installed ``az`` when testing the wheel, not ``$ENCLAVE_VENV/bin/az``.*
 
-If Azure CLI is not installed outside the development venv, install it
+Install Azure CLI
 system-wide on Azure Linux using tdnf::
 
     sudo tdnf install ca-certificates
@@ -101,8 +98,7 @@ Verify that both invocations select the intended standard CLI installation::
     az --version
     sudo az --version
 
-Install the wheel separately for your normal user and root, adjusting the
-filename to match the artifact you copied::
+Install the wheel separately for your normal user and root, adjusting ``ENCLAVE_WHEEL`` to match the artifact you copied::
 
     export ENCLAVE_WHEEL="$HOME/dist/enclave-0.1.0-py3-none-any.whl"
 
@@ -113,7 +109,7 @@ filename to match the artifact you copied::
     sudo az enclave --help
 
 The normal-user installation supports image creation; root's installation
-supports setup, launch and destroy. If Enclave is already installed, stop any
+supports setup, launch and destroy. If the extension is already installed, stop any
 managed instances before replacing it and use ``--upgrade`` with the
 extension installation commands.
 
@@ -121,7 +117,7 @@ Extension commands
 ------------------
 
 The examples below assume the wheel is installed for your normal user and root
-as described above, using the standard ``az`` outside the development environment.
+as described above, using the standard ``az`` commands outside the development environment.
 
 Setup
 ~~~~~
@@ -131,7 +127,7 @@ Validate Azure Linux 3.0 and ``/dev/mshv``, install
 
     sudo az enclave setup
 
-.. list-table:: Setup parameters
+.. list-table::
    :header-rows: 1
    :widths: 25 12 63
 
@@ -152,7 +148,7 @@ with GNU cpio and gzip installed::
     az enclave create \
         --output-file "$HOME/images/enclave.igvm"
 
-.. list-table:: Create parameters
+.. list-table::
    :header-rows: 1
    :widths: 25 12 63
 
@@ -224,7 +220,7 @@ using an optional name prefix. Set ``IGVM`` to your image::
     export IGVM="$HOME/images/enclave.igvm"
     sudo az enclave launch --name-prefix demo --igvm "$IGVM"
 
-.. list-table:: Launch parameters
+.. list-table::
    :header-rows: 1
    :widths: 25 12 63
 
@@ -272,7 +268,7 @@ instance data. Run on the same L1 host::
 
     sudo az enclave destroy --name "$ENCLAVE_NAME"
 
-.. list-table:: Destroy parameters
+.. list-table::
    :header-rows: 1
    :widths: 25 12 63
 
@@ -331,18 +327,6 @@ A host-wide lock permits only one Enclave-managed runtime. Its descriptor is
 inherited by the supervisor and OpenVMM, so the lock remains held while
 either process survives the CLI. A separate per-instance lock prevents
 concurrent commands from managing the same instance.
-
-User and root CLI configuration
--------------------------------
-
-Enclave currently requires root for setup, launch, and destroy: setup
-can install system packages, while launch/destroy manage the host's VM
-runtime, access ``/dev/mshv``, and use root-owned instance state. Developer
-bootstrap, image creation, and ordinary help commands do not need sudo.
-Outside the development environment, normal-user and sudo commands use their
-respective Azure CLI configurations and wheel installations. Install or upgrade
-the same wheel for both users as described above. Run image creation without
-sudo; no development environment variables are required.
 
 View launch evidence
 --------------------
