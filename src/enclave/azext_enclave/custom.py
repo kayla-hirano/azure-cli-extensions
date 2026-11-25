@@ -31,7 +31,8 @@ def setup_enclave(yes: bool = False) -> dict:
 def create_enclave(cmd: AzCliCommand, output_file: str, workspace: Optional[str] = None,
                    dependency_bundle: Optional[str] = None, init_script: Optional[str] = None,
                    signing_key: Optional[str] = None,
-                   application: Optional[str] = None, keep_intermediates: bool = False) -> dict:
+                   application: Optional[str] = None, keep_intermediates: bool = False,
+                   force: bool = False, yes: bool = False) -> dict:
     """Compose an IGVM from trusted dependencies and a packaged or caller-supplied application."""
     from ._image_builder import IgvmBuildError, SnpBuildOptions, build_igvm, validate_build_configuration
     from ._isolation import IsolationType, load_isolation
@@ -68,6 +69,8 @@ def create_enclave(cmd: AzCliCommand, output_file: str, workspace: Optional[str]
             workspace=Path(workspace).expanduser() if workspace is not None else None,
             output=Path(output_file).expanduser(),
             keep_intermediates=keep_intermediates,
+            force=force,
+            yes=yes,
             enable_guest_debug=enable_guest_debug,
             isolation_options=isolation_options,
             logger=logger,
@@ -91,11 +94,11 @@ def _instance_result(state: dict) -> dict:
 
 def launch_enclave(igvm: str, name_prefix: str = 'enclave', openvmm: str = 'openvmm',
                    timeout: float = 120,
-                   allow_untested_runtime: bool = False) -> dict:
+                   allow_untested_runtime: bool = False, force: bool = False, yes: bool = False) -> dict:
     """Delegate local RPC launch and translate filesystem/record errors for Azure CLI users."""
     from ._lifecycle import launch
     try:
-        return _instance_result(launch(igvm, name_prefix, openvmm, timeout, allow_untested_runtime))
+        return _instance_result(launch(igvm, name_prefix, openvmm, timeout, allow_untested_runtime, force, yes))
     except (OSError, ValueError, KeyError) as error:
         raise CLIError('Unable to launch Enclave instance: {}'.format(error)) from error
 

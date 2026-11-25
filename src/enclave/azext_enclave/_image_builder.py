@@ -20,12 +20,14 @@ import os
 from pathlib import Path, PurePosixPath
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 from typing import BinaryIO, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from azure.cli.core.util import user_confirmation
 from ._isolation import IsolationConfiguration, IsolationType, load_isolation, validate_configuration
 
 
@@ -450,9 +452,9 @@ def _sign_snp_id_block(
 
 def _validate_output_paths(
     bundle: Path, app: Path, init: Path, key: Optional[Path],
-    parent: Path, requested_output: Path,
+    parent: Path, requested_output: Path, force: bool = False,
 ) -> Path:
-    if requested_output.exists() or requested_output.is_symlink():
+    if not force and (requested_output.exists() or requested_output.is_symlink()):
         raise ValueError("Output already exists: {}".format(requested_output))
     result = requested_output.parent.resolve() / requested_output.name
     if (_inside(parent, bundle) or _inside(result, bundle)
@@ -461,6 +463,17 @@ def _validate_output_paths(
             or (key is not None and _inside(parent, key))):
         raise ValueError("Workspace/output overlaps a protected input")
     return result
+
+
+def _existing_output(path: Path) -> bool:
+    """Check for any existing IGVM output file."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("Output must be a regular file, not a symlink or directory: {}".format(path))
+    return True
 
 
 def _validate_init_and_tools(init: Path) -> int:
@@ -513,6 +526,8 @@ def build_igvm(
     output: Path,
     workspace: Optional[Path] = None,
     keep_intermediates: bool = False,
+    force: bool = False,
+    yes: bool = False,
     enable_guest_debug: bool = False,
     isolation_options: Optional[SnpBuildOptions] = None,
     logger: Optional[logging.Logger] = None,
@@ -534,10 +549,10 @@ def build_igvm(
     optionally uses an unencrypted PEM P-384 key; it is never copied, and
     signing failures never publish an unsigned fallback.
 
-    Output is never overwritten; its filesystem must support hard links.
+    Output is not overwritten unless --force is used.
     A private build workspace is retained on failure/interruption or when
-    keep_intermediates is true. IgvmBuildError.workspace identifies retained
-    failure files, if workspace creation was reached.
+    keep_intermediates is true. IgvmBuildError.workspace identifies
+    retained failure files when available.
     Returns the image path and expected measurements, not verified attestation.
     """
     stage = "validate"
@@ -561,7 +576,14 @@ def build_igvm(
             if shutil.which("openssl") is None:
                 raise ValueError("Required command not found: openssl")
         parent = Path(workspace if workspace is not None else tempfile.gettempdir()).resolve()
-        result = _validate_output_paths(bundle, app, init, key, parent, Path(output))
+        requested_output = Path(output)
+        if force and any(path.is_symlink() for path in requested_output.parents):
+            raise ValueError("Output path must not contain symlinks: {}".format(requested_output))
+        result = _validate_output_paths(bundle, app, init, key, parent, requested_output, force)
+        replace_output = force and _existing_output(result)
+        if replace_output:
+            # Ask before extracting dependencies or generating an image; --yes skips only the prompt.
+            user_confirmation("Replace the existing Enclave image at {} after a successful build?".format(result), yes)
         dependencies = _dependencies(bundle, configuration) if bundle.is_dir() else None
         _validate_application(app)
         epoch = _validate_init_and_tools(init)
@@ -606,6 +628,9 @@ def build_igvm(
             _validate_generated_image(generated, stage, signed=True)
 
         stage = "publish"
+        if force and any(path.is_symlink() for path in result.parents):
+            # Do not write the publication temporary file through a redirected parent directory.
+            raise ValueError("Output path changed to a symlink after validation: {}".format(result))
         result.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             prefix=".igvm-", suffix=".tmp", dir=str(result.parent),
@@ -615,8 +640,20 @@ def build_igvm(
             with generated.open("rb") as source:
                 shutil.copyfileobj(source, destination)
         staged_output.chmod(0o644)
-        # link() fails if another caller published this output meanwhile.
-        os.link(staged_output, result)
+        if replace_output:
+            if not keep_intermediates:
+                # Keep the old image intact if workspace cleanup fails.
+                stage = "cleanup"
+                _cleanup_build(work, None)
+                work = None
+                stage = "publish"
+            _existing_output(result)
+            # Publish the completed image atomically; force does not compare old file contents.
+            os.replace(staged_output, result)
+            staged_output = None
+        else:
+            # link() fails if another caller published this output meanwhile.
+            os.link(staged_output, result)
         if logger is not None:
             logger.info("Created IGVM: %s", result)
         return IgvmBuildResult(result, measurements)

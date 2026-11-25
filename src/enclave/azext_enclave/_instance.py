@@ -26,6 +26,10 @@ HOST_STATE_DIR = '/run/enclave'
 NAME_PREFIX_PATTERN = r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,23}'
 
 
+class HostBusyError(CLIError):
+    """Distinguish an occupied runtime slot from unsafe or inaccessible host state."""
+
+
 def new_name(prefix: str) -> str:
     """Validate a launch prefix before generating its immutable lifecycle name."""
     if not isinstance(prefix, str) or not re.fullmatch(NAME_PREFIX_PATTERN, prefix):
@@ -88,7 +92,8 @@ def check_private(path: Path) -> None:
 
 
 @contextmanager
-def instance_lock(directory: Path, busy_error: str = 'Another command is managing this Enclave instance.'
+def instance_lock(directory: Path, busy_error: str = 'Another command is managing this Enclave instance.',
+                  busy_type=CLIError
                   ) -> Iterator[int]:
     """Hold a nonblocking flock, exposing its descriptor for explicit child inheritance."""
     import fcntl
@@ -101,7 +106,8 @@ def instance_lock(directory: Path, busy_error: str = 'Another command is managin
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise CLIError(busy_error) from error
+            # Force launch handles host contention only, never permission or unsafe-state failures.
+            raise busy_type(busy_error) from error
         yield descriptor
     finally:
         os.close(descriptor)
@@ -113,7 +119,7 @@ def host_lock() -> Iterator[int]:
     directory = _private_root(HOST_STATE_DIR) / 'enclave'
     with instance_lock(
             directory, 'An enclave is already starting or running on this L1. '
-            'Destroy the existing instance before launching another.') as descriptor:
+            'Destroy the existing instance before launching another.', busy_type=HostBusyError) as descriptor:
         # Only close our descriptor on exit: inherited copies keep the flock held until all owners exit.
         yield descriptor
 

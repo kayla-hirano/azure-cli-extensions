@@ -35,7 +35,7 @@ helps['enclave create'] = """
     long-summary: >
         Run in a Linux environment (including WSL) with GNU cpio and gzip. Root and Azure login are not required.
         Saves an IGVM image and returns expected SNP launch measurements; does not launch an enclave.
-        Existing output files are never overwritten.
+        Existing outputs files are rejected unless --force is used.
         Failed or interrupted builds retain temporary files and logs automatically and report their location.
         Successful builds delete them unless --keep-intermediates is set.
         Use --verbose for progress. --debug also enables guest debugging; do not use it for production images.
@@ -58,6 +58,7 @@ helps['enclave launch'] = """
     long-summary: >
         Run as root on Linux L1 after setup. Generates an immutable name from --name-prefix and a fresh GUID.
         The enclave keeps running after this command exits; destroy it before launching another.
+        New launch requests will fail unless --force is used.
         Returns the full name, status and log paths under /var/lib/enclave/instances.
         Checks that the guest responds, but does not verify attestation or release keys.
         Currently, SNP is the implicit and only enabled isolation type.

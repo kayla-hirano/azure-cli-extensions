@@ -171,6 +171,9 @@ returned by create for the rebuilt image. Existing IGVM files are unchanged.
 Optional overrides
 ^^^^^^^^^^^^^^^^^^
 
+Use ``--force`` to replace an existing output image;
+``--yes`` skips confirmation.
+
 Use ``--dependency-bundle`` to supply your own trusted tar/tar.gz archive
 or existing bundle directory instead of the packaged archive.
 An archive must contain ``dependency-manifest.v1.json`` and its referenced
@@ -208,7 +211,7 @@ returns the immutable full name, for example
 
 Currently, only one Enclave-managed enclave may be active on an L1, even with
 different names. A second launch fails until the
-existing runtime stops. OpenVMM starts on demand, not during setup.
+existing runtime stops or ``--force`` parameter is used. OpenVMM starts on demand, not during setup. 
 
 The default timeout is 120 seconds; change it with ``--timeout``.
 

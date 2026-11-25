@@ -315,6 +315,41 @@ class LifecycleTest(LinuxFilesystemTest):
         self.assertFalse(self.directory.exists())
         self.assertTrue(staging.is_dir())
 
+    def test_force_discovers_only_the_instance_holding_the_host_lock(self):
+        """A live record without the host lease is not a replacement target."""
+        self.prepare_destroy()
+        other = self.base / 'other'
+        other.mkdir()
+        supervisor = _instance.read_record(self.directory / 'instance.json')['supervisor']
+        _instance.write_record(other / 'instance.json', {
+            'schema': 1, 'name': 'other', 'supervisor': dict(supervisor, pid=789)})
+        with patch.object(_lifecycle, '_holds_host_lock', side_effect=lambda process: process['pid'] == 456):
+            self.assertEqual(_lifecycle._blocking_instance(), 'demo')
+        with patch.object(_lifecycle, '_holds_host_lock', return_value=True):
+            with self.assertRaisesRegex(CLIError, 'cannot be uniquely identified'):
+                _lifecycle._blocking_instance()
+
+    def test_force_reuses_destroy_and_retries_host_lock_once(self):
+        """Never hold the host lease during destroy or replace a competing runtime on retry."""
+        for occupied_again in (False, True):
+            with self.subTest(occupied_again=occupied_again):
+                retry = _instance.HostBusyError('occupied') if occupied_again else nullcontext(47)
+                with patch.object(_lifecycle, 'host_lock',
+                                  side_effect=[_instance.HostBusyError('occupied'), retry]) as host, \
+                        patch.object(_lifecycle, '_blocking_instance', return_value='demo'), \
+                        patch.object(_lifecycle, 'user_confirmation') as confirmation, \
+                        patch.object(_lifecycle, 'destroy') as cleanup:
+                    if occupied_again:
+                        with self.assertRaises(_instance.HostBusyError):
+                            with _lifecycle._launch_host_lock(True, True):
+                                self.fail('Competing launch must retain its slot')
+                    else:
+                        with _lifecycle._launch_host_lock(True, True) as descriptor:
+                            self.assertEqual(descriptor, 47)
+                    self.assertEqual(host.call_count, 2)
+                    confirmation.assert_called_once()
+                    cleanup.assert_called_once_with('demo', retain_logs=True)
+
     def test_destroy_rpc_failure_preserves_state_for_retry(self):
         """Keep failed destruction explicit and retryable instead of claiming cleanup succeeded."""
         self.prepare_destroy()
