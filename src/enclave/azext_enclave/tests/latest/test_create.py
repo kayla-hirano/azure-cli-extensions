@@ -39,6 +39,11 @@ class CreateCommandTest(unittest.TestCase):
     def setUp(self) -> None:
         self.cmd = SimpleNamespace(cli_ctx=SimpleNamespace(data={'safe_params': []}))
         self.measurements = {'snp': 'AB' * 48}
+        # create writes a release policy next to the output, so keep relative outputs in a temporary directory.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(directory.name)
 
     def test_default_delegation(self) -> None:
         """Map the supplied application and default build settings while preserving the result shape."""
@@ -77,6 +82,7 @@ class CreateCommandTest(unittest.TestCase):
                 ([], False, False), (['--verbose'], False, False), (['--debug'], True, False),
                 (['--keep-intermediates'], False, True), (['--keep-intermediates', '--debug'], True, True)):
             with self.subTest(flags=flags), tempfile.TemporaryDirectory() as directory:
+                Path('image.policy.json').unlink(missing_ok=True)  # written by the previous iteration's create
                 cli = create_cli(directory)
                 output = io.StringIO()
                 packaged = Path(directory) / 'dependency-bundle.tar.gz'

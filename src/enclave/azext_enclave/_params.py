@@ -32,11 +32,17 @@ def load_arguments(self, _):
                          help='Destination IGVM filename. Use --force to replace an existing image')
         context.argument('signing_key',
                          help='Optional unencrypted PEM ECDSA P-384 private key for SNP ID-block signing.')
+        context.argument('release_policy_file',
+                         help='Path for the Key Vault key release policy template that create writes for '
+                              'non-debug images. Defaults to the output path with a .policy.json extension, '
+                              'for example approved.policy.json for approved.igvm. Cannot be combined with --debug. '
+                              'Existing files are rejected unless --force is used. Can never be the output image, '
+                              'an input file or one of the extension\'s packaged dependencies.')
         context.argument('keep_intermediates', action='store_true',
                          help='Keep the private build directory and stage logs on success. '
                               'Failures retain them automatically; the retained path is reported.')
         context.argument('force', action='store_true',
-                         help='Replace an existing output image after a successful build.')
+                         help='Replace an existing output image and release policy after a successful build.')
         context.argument('yes', options_list=['--yes', '-y'], action='store_true',
                          help='Approve --force replacement without prompting.')
     for command in ('enclave launch', 'enclave destroy'):
