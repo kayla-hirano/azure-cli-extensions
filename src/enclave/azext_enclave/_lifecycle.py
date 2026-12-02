@@ -154,8 +154,11 @@ def _wait_runtime(directory: Path, supervisor: dict, deadline: float) -> dict:
             raise CLIError('OpenVMM supervisor exited; inspect supervisor.log and openvmm.log.')
         if (directory / 'runtime.json').exists():
             runtime = read_record(directory / 'runtime.json')
-            if runtime['supervisor'] != supervisor or not alive(runtime['openvmm']):
-                raise CLIError('Invalid or exited OpenVMM runtime.')
+            if runtime['supervisor'] != supervisor:
+                raise CLIError('Runtime supervisor identity does not match the launched supervisor; '
+                               'retain instance state for investigation.')
+            if not alive(runtime['openvmm']):
+                raise CLIError('OpenVMM exited before startup completed; inspect openvmm.log and supervisor.log.')
             return runtime
         time.sleep(0.1)
     raise CLIError('Timed out starting the OpenVMM supervisor.')
@@ -218,7 +221,7 @@ def _rollback_launch(directory: Path, state: dict, error: BaseException) -> None
         if (directory / 'rpc.sock').is_socket():
             with VmClient(directory / 'rpc.sock', time.monotonic() + 5) as client:
                 client.call('Quit')
-    except CLIError as cleanup_error:
+    except (CLIError, OSError) as cleanup_error:
         logger.warning('RPC rollback failed; attempting owned-process recovery: %s', cleanup_error)
     try:
         _stop_runtime(directory, state)
@@ -455,13 +458,23 @@ def _prepare_destroy(directory: Path, name: str, discard_logs: bool) -> Tuple[di
     return state, runtime
 
 
+def _record_destroy_failure(directory: Path, state: dict) -> None:
+    """Report persistence errors without masking the shutdown or cleanup failure."""
+    try:
+        write_record(directory / 'instance.json', state)
+    except OSError as error:
+        logger.error('Unable to save destroy failure in %s: %s. Retain the instance directory for recovery.',
+                     directory / 'instance.json', error)
+
+
 def _shutdown_instance(directory: Path, state: dict, runtime: dict, timeout: float) -> None:
     """Stop through RPC before owned-process recovery, retaining state on either failure."""
     server_alive = bool(runtime.get('openvmm')) and alive(runtime['openvmm'])
     worker_alive = bool(state.get('supervisor')) and alive(state['supervisor'])
     if server_alive:
         if not worker_alive:
-            logger.warning('Supervisor exited; reconciling the verified owned OpenVMM server via RPC.')
+            logger.warning('The supervisor has exited; attempting to shut down the remaining owned OpenVMM '
+                           'process via RPC.')
         try:
             if not (directory / 'rpc.sock').is_socket():
                 raise CLIError('Owned OpenVMM is alive but RPC socket is missing; destruction is unconfirmed.')
@@ -470,7 +483,7 @@ def _shutdown_instance(directory: Path, state: dict, runtime: dict, timeout: flo
             # Preserve a retryable failure rather than forcing shutdown after unconfirmed RPC.
             state['status'] = 'destroy-failed'
             state['error'] = str(error) or 'Shutdown interrupted.'
-            write_record(directory / 'instance.json', state)
+            _record_destroy_failure(directory, state)
             raise CLIError('Destroy RPC failed; instance retained for retry: {}. Name: {}. State/logs: {}.'.format(
                 state['error'], state['name'], directory)) from error
     # Also reconcile a crashed server/supervisor rather than treating a missing socket as success.
@@ -478,11 +491,12 @@ def _shutdown_instance(directory: Path, state: dict, runtime: dict, timeout: flo
         _stop_runtime(directory, state)
     except (CLIError, OSError, KeyboardInterrupt) as error:
         state.update(status='destroy-failed', cleanup_error=str(error) or 'Cleanup interrupted.')
-        write_record(directory / 'instance.json', state)
+        _record_destroy_failure(directory, state)
         raise CLIError('Destroy cleanup incomplete; instance retained for retry: {}. Name: {}. State/logs: {}.'.format(
             state['cleanup_error'], state['name'], directory)) from error
     if (directory / 'worker-error.json').exists():
-        logger.warning('Supervisor reported an error; resources are stopped. Inspect supervisor.log.')
+        logger.warning('The supervisor is stopped but encountered an error while running; '
+                       'inspect supervisor.log for details. Continuing cleanup.')
     state['status'] = 'cleanup-pending'
     state.pop('error', None)
     state.pop('cleanup_error', None)

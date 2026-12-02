@@ -59,7 +59,8 @@ extension. The target host does not need a development venv, azdev or a
 source checkout. This tests the packaged artifact rather than editable
 source.
 
-On the development machine, activate the venv and build the extension::
+On the development machine, activate the venv and build the extension. The resulting ``.whl`` is written to ``dist/`` under the directory where you run the build
+command::
 
     export ENCLAVE_REPO="$HOME/azure-cli-extensions"
     export ENCLAVE_VENV="$HOME/.venvs/enclave-dev"
@@ -70,15 +71,21 @@ On the development machine, activate the venv and build the extension::
 
     azdev extension build enclave
 
-If the development venv is
+*Note: If the development venv is
 already set up and its dependencies have not changed, skip the bootstrap command
-and run only ``activate-enclave.sh``.
+and run only activate-enclave.sh.*
 
-Copy the resulting ``.whl`` to the target host.
+Copy the ``.whl`` to the target host. If you want to test the wheel on the same machine instead,
+run below commands to deactivate the venv and unset variables configured during initial setup::
 
-*Note: To test the wheel on the same machine as the development venv, first stop
-any Enclave-managed instance and run ``deactivate`` to stop the venv. Make sure to
-use the standard system-installed ``az`` when testing the wheel, not ``$ENCLAVE_VENV/bin/az``.*
+    deactivate
+    unset AZURE_CONFIG_DIR AZURE_EXTENSION_DIR
+
+Alternatively, start a new shell before installing the wheel. Deactivation
+alone leaves these variables pointing to the
+development environment, so the normal-user installation would still go there.
+Make sure to use the standard system-installed ``az`` when testing the wheel,
+not ``$ENCLAVE_VENV/bin/az``.
 
 Install Azure CLI
 system-wide on Azure Linux using tdnf::
@@ -300,7 +307,7 @@ Always destroy test instances before leaving the shell: leaving the shell does
 not stop them, and a host reboot does not automatically restart them.
 
 Processes and connections
-~~~~~~~~~~~~~~~~~~~~~~~~~
+-------------------------
 
 The launching CLI starts a detached Python supervisor, which starts OpenVMM
 as its child. Both outlive the CLI command::

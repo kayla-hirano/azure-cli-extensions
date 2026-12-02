@@ -52,7 +52,7 @@ def read_private_record(path: Path) -> dict:
     with os.fdopen(descriptor, encoding='utf-8') as stream:
         value = json.load(stream)
     if not isinstance(value, dict):
-        raise CLIError('Invalid Enclave record: {}'.format(path))
+        raise CLIError('Expected a JSON object in Enclave record: {}'.format(path))
     return value
 
 
@@ -80,7 +80,12 @@ def _archive(directory: Path, logs: Tuple[str, ...]) -> Path:
     staging = staging_path(archive)
     if archive.exists() or archive.is_symlink():
         raise CLIError('Archive collision; refusing to adopt or overwrite: {}'.format(archive))
-    staging.mkdir(mode=0o700)
+    try:
+        staging.mkdir(mode=0o700)
+    except FileExistsError as error:
+        raise CLIError('Logs are copied to staging before the final archive is published, but the staging path '
+                       'already exists and will not be overwritten: {}. Manually remove this '
+                       'instance\'s leftover state/staging files before retrying.'.format(staging)) from error
     for name in logs:
         _copy_log(directory / name, staging / name)
     sync_directory(staging)
@@ -104,7 +109,7 @@ def _inventory(directory: Path, expected: object) -> Tuple[str, ...]:
             if name in expected:
                 raise CLIError('Expected log is missing: {}. Restore it or explicitly retry with --discard-logs.'.format(
                     path)) from error
-            logger.warning('Log was not created during this launch: %s', path)
+            logger.warning('Optional log is absent; continuing without archiving it: %s', path)
         else:
             logs.append(name)
     return tuple(logs)
@@ -147,8 +152,13 @@ def finalization_error(directory: Path, state: dict, error: BaseException) -> CL
     previous_error = state.get('cleanup_error')
     previous_detail = (' Previous cleanup error: {}.'.format(previous_error)
                        if previous_error and previous_error != reason else '')
-    if not state or 'cleanup_phase' in state:
-        action = 'Cleanup progress is ambiguous. Manual cleanup is required; inspect these paths before deleting anything.'
+    if not state:
+        action = ('Instance state could not be read. Inspect the reported paths and preserve needed logs; '
+                  'do not remove files unless instance ownership and shutdown can be verified.')
+    elif 'cleanup_phase' in state:
+        action = ('Cleanup progress is ambiguous. Manual cleanup is required: confirm this instance\'s OpenVMM and '
+                  'supervisor have exited, inspect the reported paths and preserve needed logs, then remove '
+                  'this instance\'s leftover state/staging files.')
     else:
         action = ('Resolve the error and retry az enclave destroy --name {}; '
                   'use --discard-logs only to explicitly discard unarchived logs.').format(directory.name)

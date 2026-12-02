@@ -308,7 +308,7 @@ class CleanupTest(LinuxFilesystemTest):
         log_error.assert_called_once()
         self.assertEqual(list(self.directory.iterdir()), [])
         with self.mock_destroy():
-            with self.assertRaisesRegex(CLIError, 'ambiguous.*Manual cleanup is required'):
+            with self.assertRaisesRegex(CLIError, 'Instance state could not be read'):
                 _lifecycle.destroy(self.name)
         self.assertTrue(self.archive.is_dir())
 
@@ -352,8 +352,11 @@ class CleanupTest(LinuxFilesystemTest):
                 else:
                     state_path.write_bytes(contents)
                 with self.mock_destroy() as client, patch.object(_lifecycle, '_shutdown_instance') as shutdown:
-                    with self.assertRaisesRegex(CLIError, 'ambiguous.*Manual cleanup is required'):
+                    with self.assertRaisesRegex(CLIError, 'Instance state could not be read') as raised:
                         _lifecycle.destroy(self.name, discard_logs=True)
+                    self.assertIn('do not remove files unless instance ownership and shutdown can be verified',
+                                  str(raised.exception))
+                    self.assertNotIn('then remove only', str(raised.exception))
                     shutdown.assert_not_called()
                     client.assert_not_called()
                 self.assertTrue((self.directory / 'com1.log').exists())
