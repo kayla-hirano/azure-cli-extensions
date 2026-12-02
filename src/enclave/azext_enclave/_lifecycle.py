@@ -331,7 +331,7 @@ def _validate_ownership(supervisor: Optional[dict], runtime: dict) -> None:
 
 
 def _holds_host_lock(process: dict) -> bool:
-    """Identify the lifetime lease in a live owned process's Linux fdinfo."""
+    """Check whether the recorded process is still alive and holds the host-wide Enclave lock."""
     if not alive(process):
         return False
     lock = _instance._private_root(_instance.HOST_STATE_DIR, create=False) / 'enclave.lock'
@@ -353,7 +353,10 @@ def _holds_host_lock(process: dict) -> bool:
 
 
 def _blocking_instance() -> str:
-    """Fail closed unless exactly one live managed instance owns the occupied host lease."""
+    """Find the managed instance holding the host-wide lock so --force can destroy it.
+
+    Raise an error unless exactly one instance can be safely identified.
+    """
     root = _instance._private_root(_instance.DEFAULT_STATE_DIR, create=False)
     candidates = []
     for directory in root.iterdir() if root.exists() else ():
@@ -385,7 +388,11 @@ def _blocking_instance() -> str:
 
 @contextmanager
 def _launch_host_lock(force: bool, yes: bool):
-    """Release a failed host acquisition before one consent-bound destroy and one retry."""
+    """Acquire the host-wide lock before launch.
+
+    If busy and --force is set, ask for approval, destroy the blocking instance
+    while preserving its logs, and retry once. Otherwise, report the lock error.
+    """
     with ExitStack() as stack:
         try:
             descriptor = stack.enter_context(host_lock())
@@ -527,4 +534,10 @@ def destroy(name: str, timeout: float = 30, discard_logs: bool = False,
             with host_lock():
                 return finalize(directory, state)
         except (CLIError, OSError, KeyboardInterrupt) as error:
-            raise finalization_error(directory, state, error) from error
+            reason = error
+            if isinstance(error, HostBusyError):
+                reason = CLIError(
+                    'Cannot finalize destroy because the host-wide Enclave lock is still held by a runtime '
+                    'or another lifecycle operation. Confirm the lock owner has exited before retrying cleanup; '
+                    'instance state and logs are retained.')
+            raise finalization_error(directory, state, reason) from error

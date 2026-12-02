@@ -166,7 +166,7 @@ def finalization_error(directory: Path, state: dict, error: BaseException) -> CL
         'Destroy finalization incomplete for {}: {}. Shutdown/removal must not be inferred from this failure. '
         'Last known status: {}; cleanup phase: {}; log disposition: {}.{} '
         'Instance path: {}. Archive path: {}. Staging path: {}. {}'.format(
-            directory.name, reason, state.get('status', 'unknown'),
+            directory.name, reason.rstrip('.'), state.get('status', 'unknown'),
             state.get('cleanup_phase', 'not started' if state else 'unknown'),
             state.get('log_disposition', 'unconfirmed'), previous_detail,
             directory, archive, staging_path(archive), action))
