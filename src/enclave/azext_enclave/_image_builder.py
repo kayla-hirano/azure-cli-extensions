@@ -518,6 +518,35 @@ def _cleanup_build(work: Optional[Path], staged_output: Optional[Path]) -> None:
         raise IgvmBuildError("Cleanup failed: " + "\n".join(errors), stage="cleanup", workspace=work)
 
 
+def _finalize_build(
+    work: Optional[Path],
+    staged_output: Optional[Path],
+    keep_intermediates: bool,
+    failure: Optional[BaseException],
+    logger: Optional[logging.Logger],
+) -> None:
+    """Clean publication staging and retain diagnostic workspaces without hiding the build failure."""
+    retain_work = keep_intermediates or failure is not None
+    try:
+        if not retain_work and work is not None and logger is not None:
+            logger.info("Removing build workspace")
+        _cleanup_build(None if retain_work else work, staged_output)
+    except IgvmBuildError as error:
+        retain_work = True
+        error.workspace = work
+        if failure is None:
+            raise
+        failure.args = ("{}\n{}".format(failure, error),)
+        if isinstance(failure, IgvmBuildError):
+            failure.workspace = error.workspace or failure.workspace
+        elif logger is not None:
+            logger.error("%s", error)
+    finally:
+        if retain_work and work is not None:
+            (logger if logger is not None else logging.getLogger(__name__)).warning(
+                "Build workspace retained at: %s", work)
+
+
 def build_igvm(
     *,
     dependency_bundle: Path,
@@ -672,22 +701,4 @@ def build_igvm(
         failure = error
         raise
     finally:
-        retain_work = keep_intermediates or failure is not None
-        try:
-            if not retain_work and work is not None and logger is not None:
-                logger.info("Removing build workspace")
-            _cleanup_build(None if retain_work else work, staged_output)
-        except IgvmBuildError as error:
-            retain_work = True
-            error.workspace = work
-            if failure is None:
-                raise
-            failure.args = ("{}\n{}".format(failure, error),)
-            if isinstance(failure, IgvmBuildError):
-                failure.workspace = error.workspace or failure.workspace
-            elif logger is not None:
-                logger.error("%s", error)
-        finally:
-            if retain_work and work is not None:
-                (logger if logger is not None else logging.getLogger(__name__)).warning(
-                    "Build workspace retained at: %s", work)
+        _finalize_build(work, staged_output, keep_intermediates, failure, logger)

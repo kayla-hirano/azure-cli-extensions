@@ -301,14 +301,15 @@ def launch(igvm: str, name_prefix: str = 'enclave', openvmm: str = 'openvmm',
             except (CLIError, OSError, ValueError, KeyError, subprocess.SubprocessError) as cleanup_error:
                 logger.error('Failed to finish launch rollback for %s; retain %s for recovery: %s',
                              name, directory, cleanup_error)
-            raise CLIError('Launch failed for {}: {}. State and logs retained in {}. '
-                           'Retry cleanup with az enclave destroy --name {}.'.format(
-                               name, error, directory, name)) from error
+            raise CLIError('Launch failed for {name}: {error}. State and logs retained in {directory}. '
+                           'Retry cleanup with az enclave destroy --name {name}.'.format(
+                               name=name, error=error, directory=directory)) from error
 
 
 def _validate_process(record: object) -> None:
     """Validate saved process information before destroy uses it for shutdown and cleanup."""
-    if (not isinstance(record, dict) or type(record.get('pid')) is not int or record['pid'] <= 1
+    if (not isinstance(record, dict) or not isinstance(record.get('pid'), int)
+            or isinstance(record['pid'], bool) or record['pid'] <= 1
             or set(record) != {'pid', 'boot', 'start', 'command'}
             or any(not isinstance(record.get(key), str) or not record[key]
                    for key in ('boot', 'start', 'command'))
