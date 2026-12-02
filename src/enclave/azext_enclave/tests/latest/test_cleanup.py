@@ -313,7 +313,8 @@ class CleanupTest(LinuxFilesystemTest):
         self.assertTrue(self.archive.is_dir())
 
     def test_archive_collision_is_never_adopted_even_if_empty(self):
-        self.archive.mkdir(mode=0o700, parents=True)
+        self.archive_root.mkdir(mode=0o700)
+        self.archive.mkdir(mode=0o700)
         with self.assertRaisesRegex(CLIError, 'collision'):
             self.finalize()
         self.assertEqual(list(self.archive.iterdir()), [])
