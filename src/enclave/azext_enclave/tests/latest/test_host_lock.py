@@ -68,6 +68,7 @@ class HostLockTest(unittest.TestCase):
                         [sys.executable, '-c', 'import sys; sys.stdin.buffer.read(1)'],
                         stdin=subprocess.PIPE, pass_fds=(descriptor,))
                 try:
+                    self.assertTrue(_lifecycle._holds_host_lock(_instance.identity(child.pid)))
                     with self.assertRaises(CLIError):
                         with _instance.host_lock():
                             self.fail('The runtime must retain the lease after the launcher exits.')

@@ -12,15 +12,17 @@ import stat
 import subprocess
 import sys
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Optional, Tuple
 
 import grpc
+from azure.cli.core.util import user_confirmation
 from knack.log import get_logger
 from knack.util import CLIError
 
 from . import _instance
-from ._instance import (alive, check_private, cleanup_sockets, host_lock, identity,
+from ._instance import (HostBusyError, alive, check_private, cleanup_sockets, host_lock, identity,
                         instance_lock, instance_path, new_name, read_record, require_host, stop_owned,
                         sync_directory, write_record)
 from ._cleanup import (LOG_NAMES, archive_path, finalize, finalization_error, read_private_record,
@@ -56,8 +58,11 @@ def _wait_runtime(directory: Path, supervisor: dict, deadline: float) -> dict:
             raise CLIError('OpenVMM supervisor exited; inspect supervisor.log and openvmm.log.')
         if (directory / 'runtime.json').exists():
             runtime = read_record(directory / 'runtime.json')
-            if runtime['supervisor'] != supervisor or not alive(runtime['openvmm']):
-                raise CLIError('Invalid or exited OpenVMM runtime.')
+            if runtime['supervisor'] != supervisor:
+                raise CLIError('Runtime supervisor identity does not match the launched supervisor; '
+                               'retain instance state for investigation.')
+            if not alive(runtime['openvmm']):
+                raise CLIError('OpenVMM exited before startup completed; inspect openvmm.log and supervisor.log.')
             return runtime
         time.sleep(0.1)
     raise CLIError('Timed out starting the OpenVMM supervisor.')
@@ -120,7 +125,7 @@ def _rollback_launch(directory: Path, state: dict, error: BaseException) -> None
         if (directory / 'rpc.sock').is_socket():
             with VmClient(directory / 'rpc.sock', time.monotonic() + 5) as client:
                 client.call('Quit')
-    except CLIError as cleanup_error:
+    except (CLIError, OSError) as cleanup_error:
         logger.warning('RPC rollback failed; attempting owned-process recovery: %s', cleanup_error)
     try:
         _stop_runtime(directory, state)
@@ -132,8 +137,8 @@ def _rollback_launch(directory: Path, state: dict, error: BaseException) -> None
 
 def launch(igvm: str, name_prefix: str = 'enclave', openvmm: str = 'openvmm',
            timeout: float = 120,
-           allow_untested_runtime: bool = False) -> dict:
-    """Create and resume an instance."""
+           allow_untested_runtime: bool = False, force: bool = False, yes: bool = False) -> dict:
+    """Create and resume an instance through shared supervision, persistence, and recovery."""
     name = new_name(name_prefix)
     configuration = load_isolation()
     validate_launch_configuration(configuration)
@@ -150,7 +155,10 @@ def launch(igvm: str, name_prefix: str = 'enclave', openvmm: str = 'openvmm',
     image_digest = _file_digest(image)
     directory = instance_path(name)
     deadline = time.monotonic() + timeout
-    with host_lock() as host_lock_fd, instance_lock(directory):
+    with _launch_host_lock(force, yes) as host_lock_fd, instance_lock(directory):
+        if force:
+            # Consent and the old instance's bounded destroy do not consume the new launch's startup timeout.
+            deadline = time.monotonic() + timeout
         if directory.exists() or directory.is_symlink():
             raise CLIError('Generated instance name already exists; retry launch. Existing state is retained.')
         archive = archive_path(name)
@@ -190,14 +198,15 @@ def launch(igvm: str, name_prefix: str = 'enclave', openvmm: str = 'openvmm',
             except (CLIError, OSError, ValueError, KeyError, subprocess.SubprocessError) as cleanup_error:
                 logger.error('Failed to finish launch rollback for %s; retain %s for recovery: %s',
                              name, directory, cleanup_error)
-            raise CLIError('Launch failed for {}: {}. State and logs retained in {}. '
-                           'Retry cleanup with az enclave destroy --name {}.'.format(
-                               name, error, directory, name)) from error
+            raise CLIError('Launch failed for {name}: {error}. State and logs retained in {directory}. '
+                           'Retry cleanup with az enclave destroy --name {name}.'.format(
+                               name=name, error=error, directory=directory)) from error
 
 
 def _validate_process(record: object) -> None:
     """Validate saved process information before destroy uses it for shutdown and cleanup."""
-    if (not isinstance(record, dict) or type(record.get('pid')) is not int or record['pid'] <= 1
+    if (not isinstance(record, dict) or not isinstance(record.get('pid'), int)
+            or isinstance(record['pid'], bool) or record['pid'] <= 1
             or set(record) != {'pid', 'boot', 'start', 'command'}
             or any(not isinstance(record.get(key), str) or not record[key]
                    for key in ('boot', 'start', 'command'))
@@ -216,6 +225,85 @@ def _validate_ownership(supervisor: Optional[dict], runtime: dict) -> None:
         _validate_process(runtime.get('supervisor'))
         if runtime['supervisor'] != supervisor:
             raise CLIError('Runtime ownership is inconsistent; refusing to use its endpoint.')
+
+
+def _holds_host_lock(process: dict) -> bool:
+    """Check whether the recorded process is still alive and holds the host-wide Enclave lock."""
+    if not alive(process):
+        return False
+    lock = _instance._private_root(_instance.HOST_STATE_DIR, create=False) / 'enclave.lock'
+    info = lock.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise CLIError('Unsafe Enclave host lock; refusing forced launch.')
+    proc = Path('/proc') / str(process['pid'])
+    try:
+        for entry in (proc / 'fdinfo').iterdir():
+            # Match the locked inode, not merely an open descriptor or a live recorded process.
+            if any(line.split()[2:5] == ['FLOCK', 'ADVISORY', 'WRITE']
+                   for line in entry.read_text().splitlines() if line.startswith('lock:')):
+                descriptor = (proc / 'fd' / entry.name).stat()
+                if (descriptor.st_dev, descriptor.st_ino) == (info.st_dev, info.st_ino):
+                    return alive(process)
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return False
+
+
+def _blocking_instance() -> str:
+    """Find the managed instance holding the host-wide lock so --force can destroy it.
+
+    Raise an error unless exactly one instance can be safely identified.
+    """
+    root = _instance._private_root(_instance.DEFAULT_STATE_DIR, create=False)
+    candidates = []
+    for directory in root.iterdir() if root.exists() else ():
+        if directory.is_symlink():
+            raise CLIError('Symlink instance state; refusing forced launch: {}'.format(directory))
+        if not directory.is_dir():
+            continue
+        with instance_lock(directory):
+            # Discovery must not change records or log policy before the user confirms destruction.
+            check_private(directory)
+            state = read_private_record(directory / 'instance.json')
+            if state.get('schema') != 1 or state.get('name') != directory.name or 'cleanup_phase' in state:
+                raise CLIError('Cannot identify a safe live Enclave instance for --force: {}'.format(directory))
+            runtime_path = directory / 'runtime.json'
+            runtime = (read_private_record(runtime_path)
+                       if runtime_path.exists() or runtime_path.is_symlink() else {})
+            if runtime_path.exists() and not runtime:
+                raise CLIError('Empty runtime ownership record; refusing forced launch.')
+            supervisor = state.get('supervisor')
+            _validate_ownership(runtime.get('supervisor') if supervisor is None else supervisor, runtime)
+            processes = [state.get('supervisor'), runtime.get('supervisor'), runtime.get('openvmm')]
+            if any(process and _holds_host_lock(process) for process in processes):
+                candidates.append(directory.name)
+    if len(candidates) != 1:
+        raise CLIError('Occupied host slot cannot be uniquely identified as an owned live Enclave instance. '
+                       'No instances were destroyed; inspect host state before retrying.')
+    return candidates[0]
+
+
+@contextmanager
+def _launch_host_lock(force: bool, yes: bool):
+    """Acquire the host-wide lock before launch.
+
+    If busy and --force is set, ask for approval, destroy the blocking instance
+    while preserving its logs, and retry once. Otherwise, report the lock error.
+    """
+    with ExitStack() as stack:
+        try:
+            descriptor = stack.enter_context(host_lock())
+        except HostBusyError:
+            if not force:
+                raise
+            name = _blocking_instance()
+            user_confirmation('Destroy the live Enclave instance {} occupying this L1 and archive its logs? '
+                              'Its IGVM image will be preserved.'.format(name), yes)
+            # Destroy needs the host lock after shutdown; never call it while holding that lock.
+            destroy(name, retain_logs=True)
+            # A competing launch wins safely; never destroy another runtime on this retry.
+            descriptor = stack.enter_context(host_lock())
+        yield descriptor
 
 
 def _shutdown_runtime(directory: Path, process: dict, deadline: float) -> None:
@@ -240,7 +328,7 @@ def _shutdown_runtime(directory: Path, process: dict, deadline: float) -> None:
             logger.debug('OpenVMM exited before acknowledging Quit: %s', error)
 
 
-def _prepare_destroy(directory: Path, name: str, no_logs: bool) -> Tuple[dict, dict]:
+def _prepare_destroy(directory: Path, name: str, discard_logs: bool) -> Tuple[dict, dict]:
     """Load validated ownership and persist the log policy before attempting shutdown."""
     check_private(directory)
     try:
@@ -267,12 +355,21 @@ def _prepare_destroy(directory: Path, name: str, no_logs: bool) -> Tuple[dict, d
         logger.warning('Recovering the missing supervisor identity from the owned runtime record: %s', runtime_path)
         state['supervisor'] = supervisor
         write_record(directory / 'instance.json', state)
-    policy = 'discard' if no_logs else state.get('log_policy', 'retain')
+    policy = 'discard' if discard_logs else state.get('log_policy', 'retain')
     if policy not in ('retain', 'discard'):
         raise CLIError('Invalid persisted log policy; retain state for manual recovery: {}'.format(directory))
     state['log_policy'] = policy
     write_record(directory / 'instance.json', state)
     return state, runtime
+
+
+def _record_destroy_failure(directory: Path, state: dict) -> None:
+    """Report persistence errors without masking the shutdown or cleanup failure."""
+    try:
+        write_record(directory / 'instance.json', state)
+    except OSError as error:
+        logger.error('Unable to save destroy failure in %s: %s. Retain the instance directory for recovery.',
+                     directory / 'instance.json', error)
 
 
 def _shutdown_instance(directory: Path, state: dict, runtime: dict, timeout: float) -> None:
@@ -281,7 +378,8 @@ def _shutdown_instance(directory: Path, state: dict, runtime: dict, timeout: flo
     worker_alive = bool(state.get('supervisor')) and alive(state['supervisor'])
     if server_alive:
         if not worker_alive:
-            logger.warning('Supervisor exited; reconciling the verified owned OpenVMM server via RPC.')
+            logger.warning('The supervisor has exited; attempting to shut down the remaining owned OpenVMM '
+                           'process via RPC.')
         try:
             if not (directory / 'rpc.sock').is_socket():
                 raise CLIError('Owned OpenVMM is alive but RPC socket is missing; destruction is unconfirmed.')
@@ -290,7 +388,7 @@ def _shutdown_instance(directory: Path, state: dict, runtime: dict, timeout: flo
             # Preserve a retryable failure rather than forcing shutdown after unconfirmed RPC.
             state['status'] = 'destroy-failed'
             state['error'] = str(error) or 'Shutdown interrupted.'
-            write_record(directory / 'instance.json', state)
+            _record_destroy_failure(directory, state)
             raise CLIError('Destroy RPC failed; instance retained for retry: {}. Name: {}. State/logs: {}.'.format(
                 state['error'], state['name'], directory)) from error
     # Also reconcile a crashed server/supervisor rather than treating a missing socket as success.
@@ -298,18 +396,20 @@ def _shutdown_instance(directory: Path, state: dict, runtime: dict, timeout: flo
         _stop_runtime(directory, state)
     except (CLIError, OSError, KeyboardInterrupt) as error:
         state.update(status='destroy-failed', cleanup_error=str(error) or 'Cleanup interrupted.')
-        write_record(directory / 'instance.json', state)
+        _record_destroy_failure(directory, state)
         raise CLIError('Destroy cleanup incomplete; instance retained for retry: {}. Name: {}. State/logs: {}.'.format(
             state['cleanup_error'], state['name'], directory)) from error
     if (directory / 'worker-error.json').exists():
-        logger.warning('Supervisor reported an error; resources are stopped. Inspect supervisor.log.')
+        logger.warning('The supervisor is stopped but encountered an error while running; '
+                       'inspect supervisor.log for details. Continuing cleanup.')
     state['status'] = 'cleanup-pending'
     state.pop('error', None)
     state.pop('cleanup_error', None)
     write_record(directory / 'instance.json', state)
 
 
-def destroy(name: str, timeout: float = 30, no_logs: bool = False) -> dict:
+def destroy(name: str, timeout: float = 30, discard_logs: bool = False,
+            *, retain_logs: bool = False) -> dict:
     """Confirm shutdown, retain logs unless explicitly discarded, and release instance state."""
     require_host(timeout)
     root = _instance._private_root(_instance.DEFAULT_STATE_DIR, create=False)
@@ -321,10 +421,20 @@ def destroy(name: str, timeout: float = 30, no_logs: bool = False) -> dict:
     with instance_lock(directory):
         if not directory.exists():
             raise CLIError('Enclave instance not found: {}'.format(name))
-        state, runtime = _prepare_destroy(directory, name, no_logs)
+        state, runtime = _prepare_destroy(directory, name, discard_logs)
+        if retain_logs:
+            # Replacement preserves diagnostics even if an earlier destroy requested discarding logs.
+            state['log_policy'] = 'retain'
+            write_record(directory / 'instance.json', state)
         _shutdown_instance(directory, state, runtime, timeout)
         try:
             with host_lock():
                 return finalize(directory, state)
         except (CLIError, OSError, KeyboardInterrupt) as error:
-            raise finalization_error(directory, state, error) from error
+            reason = error
+            if isinstance(error, HostBusyError):
+                reason = CLIError(
+                    'Cannot finalize destroy because the host-wide Enclave lock is still held by a runtime '
+                    'or another lifecycle operation. Confirm the lock owner has exited before retrying cleanup; '
+                    'instance state and logs are retained.')
+            raise finalization_error(directory, state, reason) from error

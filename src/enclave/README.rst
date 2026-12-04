@@ -127,6 +127,8 @@ Validate Azure Linux 3.0 and ``/dev/mshv``, install
         AZURE_EXTENSION_DIR="$AZURE_EXTENSION_DIR" \
         "$ENCLAVE_VENV/bin/az" enclave setup
 
+Use ``--yes`` (``-y``) to approve installation without prompting.
+
 Create
 ~~~~~~
 
@@ -137,6 +139,10 @@ Run as your normal user on Linux L1with GNU cpio and gzip installed::
     "$ENCLAVE_VENV/bin/az" enclave create \
         --application "$HOME/path/to/my-app" \
         --output-file "$HOME/images/enclave.igvm"
+
+Existing output files are rejected unless ``--force`` is used. Replacement
+requires confirmation; add ``--yes`` (``-y``) to approve it without prompting.
+The existing image is replaced only after a successful build.
 
 Build intermediates use a unique private temporary directory, honoring
 ``TMPDIR`` (normally under ``/tmp``). Optional ``--workspace`` selects a
@@ -209,8 +215,11 @@ returns the immutable full name, for example
 ``demo-01234567-89ab-4cde-8fab-0123456789ab``. All subsequent commands require the exact full name, never a prefix. Save the returned name as ``ENCLAVE_NAME``.
 
 Currently, only one Enclave-managed enclave may be active on an L1, even with
-different names. A second launch fails until the
-existing runtime stops. OpenVMM starts on demand, not during setup.
+different names. A second launch fails until the existing runtime stops,
+unless ``--force`` is used. With confirmation, ``--force`` destroys the managed
+instance blocking launch, archives its logs, preserves its IGVM, and retries
+once. Add ``--yes`` (``-y``) to approve replacement without prompting.
+OpenVMM starts on demand, not during setup.
 
 Launch returns after OpenVMM acknowledges resuming the VM. A ``running`` status
 means guest execution was started, not that the guest has finished booting or
@@ -233,11 +242,11 @@ instance data. Run on the same L1 host::
 By default only ``com1.log``, ``openvmm.log`` and ``supervisor.log`` are copied
 to ``/var/log/enclave/<full-name>/``.
 
-Use ``--no-logs`` to explicitly discard logs as well::
+Use ``--discard-logs`` to explicitly discard logs as well::
 
     sudo env AZURE_CONFIG_DIR=/root/.azure-enclave \
         AZURE_EXTENSION_DIR="$AZURE_EXTENSION_DIR" \
-        "$ENCLAVE_VENV/bin/az" enclave destroy --name "$ENCLAVE_NAME" --no-logs
+        "$ENCLAVE_VENV/bin/az" enclave destroy --name "$ENCLAVE_NAME" --discard-logs
 
 The default timeout is 30 seconds; change it with ``--timeout``. Cleanup has
 additional bounded grace periods. Failed destruction is not confirmation
@@ -311,7 +320,7 @@ changing directories::
 
 Inspect instance records before destruction. Successful destroy removes the
 instance directory and archives only the three runtime logs under
-``/var/log/enclave/<full-name>/``, unless ``--no-logs`` was selected.
+``/var/log/enclave/<full-name>/``, unless ``--discard-logs`` was selected.
 Launch does not save a guest response or verify attestation.
 
 Testing using a wheel (.whl)

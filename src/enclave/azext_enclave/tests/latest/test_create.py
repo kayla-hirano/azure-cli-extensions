@@ -56,6 +56,7 @@ class CreateCommandTest(unittest.TestCase):
             dependency_bundle=Path('bundle'), application=Path('my-app'),
             init_script=None, app_cmd_line=None, workspace=Path('work'),
             output=Path('image.igvm'), keep_intermediates=False, enable_guest_debug=False,
+            force=False, yes=False,
             isolation_options=builder.SnpBuildOptions(), logger=custom.logger, configuration=load_isolation())
 
     def test_signing_and_workspace_override(self) -> None:
@@ -1063,8 +1064,9 @@ class ImageBuilderTest(unittest.TestCase):
         """Reject an existing output path before build commands run and preserve its original content."""
         self.inputs.output.parent.mkdir()
         self.inputs.output.write_bytes(b'existing')
-        with self.assertRaisesRegex(builder.IgvmBuildError, 'Output already exists'):
-            self.inputs.build()
+        for yes in (False, True):
+            with self.subTest(yes=yes), self.assertRaisesRegex(builder.IgvmBuildError, 'Output already exists'):
+                self.inputs.build(yes=yes)
         self.assertEqual(self.inputs.output.read_bytes(), b'existing')
         self.run.assert_not_called()
 

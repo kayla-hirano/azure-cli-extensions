@@ -39,9 +39,9 @@ class EnclaveCommandTest(unittest.TestCase):
         expected = {
             'enclave setup': {'yes'},
             'enclave create': {'cmd', 'dependency_bundle', 'application', 'init_script', 'app_cmd_line', 'workspace',
-                               'output_file', 'signing_key', 'keep_intermediates'},
-            'enclave launch': {'name_prefix', 'igvm', 'openvmm', 'timeout', 'allow_untested_runtime'},
-            'enclave destroy': {'name', 'timeout', 'no_logs'},
+                               'output_file', 'signing_key', 'keep_intermediates', 'force', 'yes'},
+            'enclave launch': {'name_prefix', 'igvm', 'openvmm', 'timeout', 'allow_untested_runtime', 'force', 'yes'},
+            'enclave destroy': {'name', 'timeout', 'discard_logs'},
         }
         for command in ('enclave setup', 'enclave create', 'enclave launch', 'enclave destroy'):
             with self.subTest(command=command):
@@ -129,14 +129,14 @@ class EnclaveCommandTest(unittest.TestCase):
                         out_file=output)
                 self.assertEqual(code, 0, str(cli.result.error))
                 self.assertEqual(json.loads(output.getvalue())['name'], name)
-                launch.assert_called_once_with('image.igvm', prefix, 'openvmm', 120, False)
+                launch.assert_called_once_with('image.igvm', prefix, 'openvmm', 120, False, False, False)
         with tempfile.TemporaryDirectory() as directory:
             cli, output = create_cli(directory), io.StringIO()
             result = {'name': name, 'status': 'destroyed', 'log_disposition': 'discarded',
                       'archive_path': None, 'removal_outcome': 'removed'}
             with patch('azext_enclave._lifecycle.destroy', return_value=result) as destroy:
                 code = cli.invoke(
-                    ['enclave', 'destroy', '--name', name, '--no-logs', '--output', 'json'], out_file=output)
+                    ['enclave', 'destroy', '--name', name, '--discard-logs', '--output', 'json'], out_file=output)
             self.assertEqual(code, 0, str(cli.result.error))
             self.assertEqual(json.loads(output.getvalue()), result)
             destroy.assert_called_once_with(name, 30, True)
@@ -147,6 +147,24 @@ class EnclaveCommandTest(unittest.TestCase):
             with self.subTest(supervisor=supervisor):
                 state = dict(supervisor, name='demo', status='destroyed')
                 self.assertEqual(custom._instance_result(state), {'name': 'demo', 'status': 'destroyed'})
+
+    def test_force_approval_through_cli(self):
+        for command, args, target in (
+                ('launch', ['--igvm', 'image.igvm'], 'azext_enclave._lifecycle.launch'),
+                ('create', ['--application', 'my-app', '--output-file', 'image.igvm'],
+                 'azext_enclave._image_builder.build_igvm')):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as directory:
+                cli = create_cli(directory)
+                result = ({'name': 'new'} if command == 'launch'
+                          else SimpleNamespace(igvm='image.igvm', measurements={}))
+                with patch(target, return_value=result) as operation:
+                    code = cli.invoke(['enclave', command] + args + ['--force', '-y'], out_file=io.StringIO())
+                self.assertEqual(code, 0, str(cli.result.error))
+                if command == 'launch':
+                    self.assertEqual(operation.call_args.args[-2:], (True, True))
+                else:
+                    self.assertTrue(operation.call_args.kwargs['force'])
+                    self.assertTrue(operation.call_args.kwargs['yes'])
 
     def test_setup_preserves_cli_errors(self) -> None:
         """Do not obscure explicit host setup failures with a generic wrapper."""

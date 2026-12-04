@@ -36,7 +36,7 @@ helps['enclave create'] = """
         Run in a Linux environment (including WSL) with GNU cpio and gzip. Root and Azure login are not required.
         Supply a prebuilt static x86-64 ELF binary with --application; no application is packaged with the extension.
         Saves an IGVM image and returns expected SNP launch measurements; does not launch an enclave.
-        Existing output files are never overwritten.
+        Existing outputs files are rejected unless --force is used.
         Failed or interrupted builds retain temporary files and logs automatically and report their location.
         Successful builds delete them unless --keep-intermediates is set.
         Use --verbose for progress. --debug also enables guest debugging; do not use it for production images.
@@ -64,6 +64,7 @@ helps['enclave launch'] = """
     long-summary: >
         Run as root on Linux L1 after setup. Generates an immutable name from --name-prefix and a fresh GUID.
         The enclave keeps running after this command exits; destroy it before launching another.
+        New launch requests will fail unless --force is used.
         Returns the full name, status and log paths under /var/lib/enclave/instances.
         Returns after OpenVMM resumes the VM.
         Currently, SNP is the implicit and only enabled isolation type.
@@ -78,11 +79,11 @@ helps['enclave destroy'] = """
     long-summary: >
         Run as root on the same Linux L1 used for launch.
         Confirms runtime and log writers have exited, archives only com1.log, openvmm.log and supervisor.log
-        under /var/log/enclave/<full-name>, then removes operational state and saved guest evidence.
+        under `/var/log/enclave/<full-name>`, then removes operational state and saved guest evidence.
         Failure does not confirm the enclave stopped. Inspect the reported status, error and paths.
     examples:
       - name: Destroy a local instance.
         text: sudo az enclave destroy --name demo-01234567-89ab-4cde-8fab-0123456789ab
       - name: Destroy an instance and discard its unarchived logs.
-        text: sudo az enclave destroy --name demo-01234567-89ab-4cde-8fab-0123456789ab --no-logs
+        text: sudo az enclave destroy --name demo-01234567-89ab-4cde-8fab-0123456789ab --discard-logs
 """
