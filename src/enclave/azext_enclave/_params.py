@@ -24,21 +24,34 @@ def load_arguments(self, _):
                          help='Parent directory for temporary build files; defaults to the system temporary location '
                               '(honoring TMPDIR). Needs space and execution support.')
         context.argument('output_file', options_list=['--output-file'], required=True,
-                         help='Destination IGVM filename. Existing files are never overwritten.')
+                         help='Destination IGVM filename. Use --force to replace an existing image')
         context.argument('signing_key',
                          help='Optional unencrypted PEM ECDSA P-384 private key for SNP ID-block signing.')
         context.argument('keep_intermediates', action='store_true',
                          help='Keep the private build directory and stage logs on success. '
                               'Failures retain them automatically; the retained path is reported.')
+        context.argument('force', action='store_true',
+                         help='Replace an existing output image after a successful build.')
+        context.argument('yes', options_list=['--yes', '-y'], action='store_true',
+                         help='Approve --force replacement without prompting.')
     for command in ('enclave launch', 'enclave destroy'):
         with self.argument_context(command) as context:
-            context.argument('name', options_list=['--name', '-n'], required=True,
-                             help='Local instance name: 1-32 letters, digits, underscores or hyphens, '
-                                  'starting with a letter or digit.')
             context.argument('timeout', type=float, help='Operation timeout in seconds.')
     with self.argument_context('enclave launch') as context:
+        context.argument('force', action='store_true',
+                         help='Destroy the running instance on the host (if it exists), archive its logs, and retry once.')
+        context.argument('yes', options_list=['--yes', '-y'], action='store_true',
+                         help='Approve --force replacement without prompting.')
+        context.argument('name_prefix',
+                         help='Optional name prefix (default: enclave): 1-24 ASCII letters, digits, underscores '
+                              'or hyphens, starting with a letter or digit. Launch appends a unique GUID.')
         context.argument('igvm', required=True, help='Path to an existing compatible SNP enclave image (IGVM).')
         context.argument('openvmm', help='OpenVMM executable path or command name.')
         context.argument('allow_untested_runtime', action='store_true',
                          help='Skip the supported runtime package check. For testing only; '
                               'you must ensure the runtime is compatible.')
+    with self.argument_context('enclave destroy') as context:
+        context.argument('name', options_list=['--name', '-n'], required=True,
+                         help='Full immutable `<prefix>-<guid>` name returned by launch. Prefixes are not resolved.')
+        context.argument('discard_logs', action='store_true',
+                         help='Discard this run\'s unarchived logs instead of retaining them.')
