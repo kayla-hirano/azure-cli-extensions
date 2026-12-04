@@ -79,7 +79,7 @@ helps['enclave destroy'] = """
     long-summary: >
         Run as root on the same Linux L1 used for launch.
         Confirms runtime and log writers have exited, archives only com1.log, openvmm.log and supervisor.log
-        under `/var/log/enclave/<full-name>`, then removes operational state and saved guest evidence.
+        under `/var/log/enclave/<full-name>`, then removes operational state.
         Failure does not confirm the enclave stopped. Inspect the reported status, error and paths.
     examples:
       - name: Destroy a local instance.

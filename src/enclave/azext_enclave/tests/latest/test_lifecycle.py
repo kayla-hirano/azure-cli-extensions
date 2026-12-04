@@ -158,7 +158,8 @@ class LifecycleTest(LinuxFilesystemTest):
             self.assertEqual(result['instance_file'], str(self.directory / 'instance.json'))
             self.assertNotIn('response_file', result)
             self.assertNotIn('attestation_verified', result)
-            self.assertFalse((self.directory / 'response.json').exists())
+            self.assertEqual({entry.name for entry in self.directory.iterdir()},
+                             {'instance.json', *_lifecycle.LOG_NAMES})
             self.assertEqual(result['expected_logs'], list(_lifecycle.LOG_NAMES))
             self.assertEqual([call.args[0] for call in self.client.call.call_args_list],
                              ['CreateVM', 'ResumeVM'])
