@@ -17,7 +17,7 @@ import grpc
 from google.protobuf.empty_pb2 import Empty
 from knack.util import CLIError
 
-from azext_enclave import _instance, _lifecycle
+from azext_enclave import _instance, _isolation, _lifecycle
 from azext_enclave._isolation import load_isolation
 from azext_enclave.rpc import vmservice_pb2 as vm
 from ._helpers import LinuxFilesystemTest
@@ -167,6 +167,20 @@ class LifecycleTest(LinuxFilesystemTest):
             self.assertTrue(runtime.popen.call_args.kwargs['start_new_session'])
             self.assertEqual(runtime.popen.call_args.kwargs['pass_fds'], (47,))
         self.assertEqual(_instance.read_record(self.directory / 'instance.json'), result)
+
+    def test_forced_launch_validates_once_and_returns_after_resume(self):
+        """Keep forced launches on the same validated startup path without guest probing."""
+        with self.mock_launch_runtime(), \
+                patch.object(_isolation, 'validate_configuration',
+                             wraps=_isolation.validate_configuration) as validate:
+            result = _lifecycle.launch(str(self.image), force=True, yes=True)
+        validate.assert_called_once()
+        _lifecycle.host_lock.assert_called_once_with()
+        self.client.ready.assert_called_once()
+        self.assertEqual([call.args[0] for call in self.client.call.call_args_list], ['CreateVM', 'ResumeVM'])
+        self.assertEqual(result['status'], 'running')
+        self.assertEqual({entry.name for entry in self.directory.iterdir()},
+                         {'instance.json', *_lifecycle.LOG_NAMES})
 
     def test_launch_uses_manifest_without_changing_instance_schema(self) -> None:
         """Apply manifest resources and preserve schema 1."""

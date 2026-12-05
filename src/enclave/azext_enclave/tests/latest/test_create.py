@@ -28,7 +28,7 @@ from knack.util import CLIError
 
 from azext_enclave import EnclaveCommandsLoader
 from azext_enclave import _image_builder as builder
-from azext_enclave import custom
+from azext_enclave import _isolation, custom
 from azext_enclave._isolation import load_isolation
 from ._helpers import create_cli
 
@@ -786,28 +786,51 @@ class ImageBuilderTest(unittest.TestCase):
         self.run.assert_not_called()
 
     def test_app_command_line_through_cli_and_packaging(self) -> None:
-        """Package the exact caller command while preserving the default startup script."""
+        """Validate once and preserve startup inputs when creating or force-replacing an image."""
         command = '/bin/enclave_app worker --label "two words" && echo done'
         original = builder.DEFAULT_INIT_SCRIPT.read_bytes()
+        application = self.inputs.application.read_bytes()
         expected = original.replace(
             b'exec /bin/enclave_app serve-vsock 4050\n', b'exec ' + command.encode('utf-8') + b'\n')
 
         def inspect(work: Path) -> None:
             self.assertEqual((work / 'rootfs' / 'init').read_bytes(), expected)
+            if force:
+                self.assertEqual(self.inputs.output.read_bytes(), b'existing image')
 
-        inspection = self.inspect_stage('generate-igvm', inspect)
         cli = create_cli(str(self.inputs.root / 'cli-config'))
-        output = io.StringIO()
-        code = cli.invoke(
-            ['enclave', 'create', '--application', str(self.inputs.application),
-             '--dependency-bundle', str(self.inputs.bundle), '--workspace', str(self.inputs.workspace),
-             '--output-file', str(self.inputs.output), '--app-cmd-line', command, '--output', 'json'],
-            out_file=output)
-        self.assertEqual(code, 0, str(cli.result.error))
-        inspection.assert_called_once()
-        self.assertEqual(json.loads(output.getvalue())['igvm'], str(self.inputs.output))
-        self.assertEqual(builder.DEFAULT_INIT_SCRIPT.read_bytes(), original)
-        self.assertEqual(list(self.inputs.workspace.iterdir()), [])
+        for force in (False, True):
+            with self.subTest(force=force):
+                if force:
+                    self.inputs.output.write_bytes(b'existing image')
+                inspection = self.inspect_stage('generate-igvm', inspect)
+                output = io.StringIO()
+                with patch.object(_isolation, 'validate_configuration',
+                                  wraps=_isolation.validate_configuration) as validate:
+                    code = cli.invoke(
+                        ['enclave', 'create', '--application', str(self.inputs.application),
+                         '--dependency-bundle', str(self.inputs.bundle), '--workspace', str(self.inputs.workspace),
+                         '--output-file', str(self.inputs.output), '--app-cmd-line', command, '--output', 'json']
+                        + (['--force', '--yes'] if force else []),
+                        out_file=output)
+                self.assertEqual(code, 0, str(cli.result.error))
+                validate.assert_called_once()
+                inspection.assert_called_once()
+                self.assertEqual(json.loads(output.getvalue())['igvm'], str(self.inputs.output))
+                self.assertEqual(self.inputs.output.read_bytes(), b'unsigned image')
+                self.assertEqual(builder.DEFAULT_INIT_SCRIPT.read_bytes(), original)
+                self.assertEqual(self.inputs.application.read_bytes(), application)
+                self.assertEqual(list(self.inputs.workspace.iterdir()), [])
+
+    def test_force_does_not_bypass_startup_option_exclusion(self) -> None:
+        """Reject conflicting startup overrides without replacing the existing image."""
+        self.inputs.output.parent.mkdir()
+        self.inputs.output.write_bytes(b'existing image')
+        with self.assertRaisesRegex(builder.IgvmBuildError, 'cannot be combined with --init-script'):
+            self.inputs.build(app_cmd_line='/bin/enclave_app worker', force=True, yes=True)
+        self.run.assert_not_called()
+        self.assertEqual(self.inputs.output.read_bytes(), b'existing image')
+        self.assertFalse(self.inputs.workspace.exists())
 
     def test_app_command_line_rejects_custom_init_even_for_default_command(self) -> None:
         """Reject conflicting startup overrides before creating build files."""

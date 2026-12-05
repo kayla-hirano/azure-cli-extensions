@@ -38,12 +38,13 @@ class CleanupTest(LinuxFilesystemTest):
         self.archive_root = self.base / 'archives'
         self.archive = self.archive_root / self.name
         supervisor = {'pid': 123, 'boot': '00000000-0000-0000-0000-000000000001', 'start': '1', 'command': 'a' * 64}
+        logs = ['com1.log', 'openvmm.log', 'supervisor.log']
         self.state = {'schema': 1, 'name': self.name, 'status': 'failed', 'supervisor': supervisor,
-                      'expected_logs': list(_cleanup.LOG_NAMES), 'log_policy': 'retain'}
+                      'expected_logs': logs, 'log_policy': 'retain'}
         runtime = {'supervisor': supervisor, 'openvmm': dict(supervisor, pid=456)}
-        for name in _cleanup.LOG_NAMES:
+        for name in logs:
             self.write(name, (name + '\n').encode())
-        for name in _cleanup.RECORD_NAMES:
+        for name in ('instance.json', 'runtime.json', 'exit.json', 'worker-error.json'):
             value = self.state if name == 'instance.json' else runtime if name == 'runtime.json' else {}
             _instance.write_record(self.directory / name, value)
         self.external = self.base / 'external.igvm'
