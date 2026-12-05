@@ -33,14 +33,13 @@ from ._runtime import resolve_runtime
 from .rpc import vmservice_pb2 as vm
 
 logger = get_logger(__name__)
-GUEST_VSOCK_PORT = 4050
 
 
 def _instance_info(directory: Path) -> dict:
     """Describe instance endpoints and logs for both lifecycle commands."""
     return {
         'directory': str(directory),
-        'vsock': {'port': GUEST_VSOCK_PORT, 'socket': str(directory / 'vsock.sock')},
+        'vsock': {'socket': str(directory / 'vsock.sock')},
         'rpc_socket': str(directory / 'rpc.sock'),
         'logs': {
             'openvmm': str(directory / 'openvmm.log'),

@@ -167,12 +167,12 @@ with GNU cpio and gzip installed::
    * - ``--output-file``
      - Yes
      - Destination IGVM filename. Existing files are rejected unless ``--force`` is used.
-   * - ``--dependency-bundle``
-     - No
-     - Trusted tar/tar.gz archive or bundle directory. Defaults to the packaged dependency archive.
    * - ``--application``
      - Yes
      - Prebuilt static x86-64 ELF binary installed as ``/bin/enclave_app``. Must be supplied by the caller.
+   * - ``--dependency-bundle``
+     - No
+     - Trusted tar/tar.gz archive or bundle directory. Defaults to the packaged dependency archive.
    * - ``--app-cmd-line``
      - No
      - Command following the default startup script's final ``exec``.
@@ -217,10 +217,6 @@ The packaged inputs are under ``azext_enclave/dependencies/``:
   and artifact hashes.
 * ``initramfs/enclave-init``: the default guest startup script, which starts
   the application on guest vsock port 4050.
-
-Use ``--app-cmd-line`` to customize the application command while preserving the
-default script's mounts and initialization, or ``--init-script`` to replace the
-entire startup script. Neither option changes the original script.
 
 Guest debugging is disabled by default, regardless of the bundle's setting.
 ``--debug`` also shows intermediate paths.
@@ -270,12 +266,6 @@ using an optional name prefix. Set ``IGVM`` to your image::
 Launch returns the immutable full name, for example
 ``demo-01234567-89ab-4cde-8fab-0123456789ab``. All subsequent commands require
 the exact full name, never a prefix.
-
-Launch returns after OpenVMM acknowledges ``ResumeVM``. A ``running`` status
-means guest execution was started, not that the guest has finished booting or
-its application is reachable. Launch does not connect to the guest, collect
-attestation reports, verify attestation, or release keys. Check guest readiness
-and attestation separately.
 
 Currently, only one Enclave-managed enclave may be active on an L1, even with
 different names. Without replacement, the existing runtime must stop before

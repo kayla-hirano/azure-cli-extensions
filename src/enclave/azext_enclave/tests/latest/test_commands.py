@@ -101,7 +101,7 @@ class EnclaveCommandTest(unittest.TestCase):
         public = {
             'schema': 1, 'name': 'demo', 'status': 'running', 'igvm': 'demo.igvm',
             'igvm_sha256': 'image-hash',
-            'vsock': {'port': 4050, 'socket': 'vsock.sock'},
+            'vsock': {'socket': 'vsock.sock'},
             'rpc_socket': 'rpc.sock',
             'logs': {'openvmm': 'openvmm.log', 'supervisor': 'supervisor.log', 'com1': 'com1.log'},
             'instance_file': 'instance.json',

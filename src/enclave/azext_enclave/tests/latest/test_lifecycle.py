@@ -142,13 +142,13 @@ class LifecycleTest(LinuxFilesystemTest):
         self.assertEqual(saved['cleanup_error'], 'still alive')
 
     def test_launch_create_then_resume_and_persist(self):
-        """Return running state after resume."""
+        """Persist running state and the relay socket without assuming a guest application port."""
         with self.mock_launch_runtime() as runtime:
             result = _lifecycle.launch(str(self.image), 'demo')
             self.assertEqual(result['status'], 'running')
             self.assertEqual(result['name'], 'demo')
             self.assertEqual(result['vsock'], {
-                'port': 4050, 'socket': str(self.directory / 'vsock.sock'),
+                'socket': str(self.directory / 'vsock.sock'),
             })
             self.assertEqual(result['rpc_socket'], str(self.directory / 'rpc.sock'))
             self.assertEqual(result['logs'], {
