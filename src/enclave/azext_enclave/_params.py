@@ -14,9 +14,13 @@ def load_arguments(self, _):
         context.argument('dependency_bundle', required=False,
                          help='Path to a trusted compatible dependency bundle (tar/tar.gz or directory). '
                               'Defaults to the packaged bundle.')
-        context.argument('application', required=False,
-                         help='Path to a prebuilt static x86-64 ELF application. Defaults to the packaged application. '
-                              'Use --init-script to customize how it starts.')
+        context.argument('application', required=True,
+                         help='Path to a prebuilt static x86-64 ELF application. '
+                              'Use --app-cmd-line or --init-script to customize how it starts.')
+        context.argument('app_cmd_line', required=False,
+                         help='Guest shell command following exec in the default startup script. '
+                              'Defaults to /bin/enclave_app serve-vsock 4050. '
+                              'Cannot be combined with --init-script; shell content is not validated.')
         context.argument('init_script', required=False,
                          help='Path to a guest startup script with a shebang and LF line endings. '
                               'Replaces the default script; the application is installed at /bin/enclave_app.')
