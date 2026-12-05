@@ -455,6 +455,8 @@ def _validate_output_paths(
     bundle: Path, app: Path, init: Path, key: Optional[Path],
     parent: Path, requested_output: Path, force: bool = False,
 ) -> Path:
+    if force and any(path.is_symlink() for path in requested_output.parents):
+        raise ValueError("Output path must not contain symlinks: {}".format(requested_output))
     if not force and (requested_output.exists() or requested_output.is_symlink()):
         raise ValueError("Output already exists: {}".format(requested_output))
     result = requested_output.parent.resolve() / requested_output.name
@@ -622,8 +624,6 @@ def build_igvm(
                 raise ValueError("Required command not found: openssl")
         parent = Path(workspace if workspace is not None else tempfile.gettempdir()).resolve()
         requested_output = Path(output)
-        if force and any(path.is_symlink() for path in requested_output.parents):
-            raise ValueError("Output path must not contain symlinks: {}".format(requested_output))
         result = _validate_output_paths(bundle, app, init, key, parent, requested_output, force)
         replace_output = force and _existing_output(result)
         if replace_output:
