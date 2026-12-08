@@ -19,6 +19,7 @@ def load_arguments(self, _):
                               'Use --app-cmd-line or --init-script to customize how it starts.')
         context.argument('app_cmd_line', required=False,
                          help='Guest shell command following exec in the default startup script. '
+                              'This will change the image measurement, so any release policy based on it needs updating. '
                               'Defaults to /bin/enclave_app serve-vsock 4050. '
                               'Cannot be combined with --init-script; shell content is not validated.')
         context.argument('init_script', required=False,

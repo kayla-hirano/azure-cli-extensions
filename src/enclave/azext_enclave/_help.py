@@ -67,6 +67,8 @@ helps['enclave launch'] = """
         New launch requests will fail unless --force is used.
         Returns the full name, status and log paths under /var/lib/enclave/instances.
         Returns after OpenVMM resumes the VM.
+        A "running" status does not confirm that the application started; launch does not check application readiness.
+        If the application does not respond, check com1.log in the reported log paths.
         Currently, SNP is the implicit and only enabled isolation type.
     examples:
       - name: Launch an image created with enclave create.
