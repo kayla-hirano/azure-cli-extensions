@@ -54,7 +54,8 @@ class CreateCommandTest(unittest.TestCase):
                              wraps=builder.validate_build_configuration) as validate:
             result = custom.create_enclave(
                 self.cmd, 'image.igvm', application='my-app', workspace='work', dependency_bundle='bundle')
-        self.assertEqual(result, {'igvm': str(image), 'measurements': self.measurements})
+        self.assertEqual(result, {'igvm': str(image), 'measurements': self.measurements,
+                                  'releasePolicy': str(Path('image.policy.json').resolve())})
         self.assertEqual(json.loads(json.dumps(result)), result)
         validate.assert_called_once_with(load_isolation(), isolation_options=None, enable_guest_debug=False)
         build.assert_called_once_with(
@@ -97,8 +98,10 @@ class CreateCommandTest(unittest.TestCase):
                          '--output', 'json'] + bundle_args + flags,
                         out_file=output)
                 self.assertEqual(code, 0, str(cli.result.error))
-                self.assertEqual(json.loads(output.getvalue()),
-                                 {'igvm': 'image.igvm', 'measurements': self.measurements})
+                expected = {'igvm': 'image.igvm', 'measurements': self.measurements}
+                if not enable_guest_debug:
+                    expected['releasePolicy'] = str(Path('image.policy.json').resolve())
+                self.assertEqual(json.loads(output.getvalue()), expected)
                 self.assertIs(build.call_args.kwargs['enable_guest_debug'], enable_guest_debug)
                 self.assertIs(build.call_args.kwargs['keep_intermediates'], keep_intermediates)
                 self.assertIsNone(build.call_args.kwargs['workspace'])

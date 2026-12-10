@@ -192,8 +192,8 @@ with GNU cpio and gzip installed::
      - No
      - Path for the key release policy template (see below). Defaults to the output name with a ``.policy.json``
        extension, for example ``approved.policy.json`` for ``approved.igvm``. Existing files are rejected unless
-       ``--force`` is used, and it can never be the output image, an input file or one of the extension's
-       packaged dependencies. Cannot be combined with ``--debug``.
+       ``--force`` is used, and it can never be the output image or the application, init script, signing key or
+       dependency bundle file, including the packaged defaults. Cannot be combined with ``--debug``.
    * - ``--keep-intermediates``
      - No
      - Retain the private build directory and stage logs after success. Disabled by default.
@@ -228,21 +228,14 @@ The packaged inputs are under ``azext_enclave/dependencies/``:
 Guest debugging is disabled by default, regardless of the bundle's setting.
 ``--debug`` also shows intermediate paths.
 
-Create also writes an Azure Key Vault key release policy template next to the
-image, for example ``approved.policy.json`` for ``approved.igvm``. It allows only
-this image: an SNP enclave that is not debuggable or migratable, at VMPL 0, with
-this launch measurement. Copy it to the key owner's machine, replace its
-``<MAA_URL>`` placeholder with your attestation provider URL, and create the key
-with it (``az keyvault key create --exportable true --policy @<file> ...``) or
-update an existing key (``az keyvault key set-attributes --policy @<file> ...``).
-An existing policy file is rejected unless ``--force`` is used, which asks before
-replacing it. The policy path can never be the output image, one of the inputs
-(application, init script, signing key or dependency bundle) or inside the
-extension's packaged ``dependencies`` directory (which holds the default init
-script), even with ``--force``.
-If cleanup fails after a new image is published, no policy is written; rerun with
-``--force`` to rebuild the image and write its policy. ``--debug`` images get no
-policy: they're debuggable, so the policy would deny them.
+Create also writes a Key Vault key release policy template next to the image,
+for example ``approved.policy.json`` for ``approved.igvm``, and returns its path
+as ``releasePolicy``. The policy releases the key only to this image, running as
+a non-debug, non-migratable SNP enclave at VMPL 0. Copy it to the key owner's
+machine, replace ``<MAA_URL>`` with your attestation provider URL, and use it as
+the release policy when you create or update an exportable key. See
+`Secure Key Release <https://learn.microsoft.com/azure/confidential-computing/concept-skr-attestation>`_.
+``--debug`` images get no policy, because the policy would deny them.
 
 Launch
 ~~~~~~
