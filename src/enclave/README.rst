@@ -175,7 +175,7 @@ with GNU cpio and gzip installed::
      - Trusted tar/tar.gz archive or bundle directory. Defaults to the packaged dependency archive.
    * - ``--app-cmd-line``
      - No
-     - Command following the default startup script's final ``exec``.
+     - Application executable and arguments, without a leading ``exec``. Preserves default guest initialization.
        Defaults to ``/bin/enclave_app serve-vsock 4050``. Cannot be combined with ``--init-script``.
    * - ``--init-script``
      - No

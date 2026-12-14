@@ -35,6 +35,9 @@ helps['enclave create'] = """
     long-summary: >
         Run in a Linux environment (including WSL) with GNU cpio and gzip. Root and Azure login are not required.
         Supply a prebuilt static x86-64 ELF binary with --application; no application is packaged with the extension.
+        Use --app-cmd-line for the application executable and arguments, without a leading exec;
+        the default script supplies exec so the executable replaces the init shell as PID 1.
+        This preserves default guest initialization; --init-script replaces the entire startup script.
         Saves an IGVM image and returns expected SNP launch measurements; does not launch an enclave.
         Existing outputs files are rejected unless --force is used.
         Failed or interrupted builds retain temporary files and logs automatically and report their location.
