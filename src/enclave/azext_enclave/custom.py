@@ -5,12 +5,10 @@
 
 """Expose Enclave command handlers while keeping build and lifecycle logic out of CLI registration."""
 
-import json
 from pathlib import Path
 from typing import Optional
 
 from azure.cli.core.commands import AzCliCommand
-from azure.cli.core.util import user_confirmation
 from knack.log import get_logger
 from knack.util import CLIError
 
@@ -38,6 +36,7 @@ def create_enclave(cmd: AzCliCommand, output_file: str, application: str, worksp
     from ._image_builder import (DEFAULT_INIT_SCRIPT, IgvmBuildError, SnpBuildOptions, build_igvm,
                                  validate_build_configuration)
     from ._isolation import IsolationType, load_isolation
+    from ._release_policy import resolve_policy_file
     try:
         configuration = load_isolation()
         enable_guest_debug = '--debug' in cmd.cli_ctx.data['safe_params']
@@ -49,38 +48,13 @@ def create_enclave(cmd: AzCliCommand, output_file: str, application: str, worksp
             isolation_options = SnpBuildOptions(signing_key=Path(signing_key).expanduser())
         isolation_options = validate_build_configuration(
             configuration, isolation_options=isolation_options, enable_guest_debug=enable_guest_debug)
-        output = Path(output_file).expanduser()
-        policy_file = None
-        if release_policy_file is not None:
-            if enable_guest_debug:
-                raise ValueError('--release-policy-file requires a non-debug image; the policy denies debug enclaves')
-            policy_file = Path(release_policy_file).expanduser()
-            if not policy_file.parent.is_dir():
-                raise ValueError('Release policy directory does not exist: {}'.format(policy_file.parent))
-        elif not enable_guest_debug:
-            # Next to the image; the build creates the output directory if needed.
-            policy_file = output.with_name(output.stem + '.policy.json')
-        if policy_file is not None:
-            # Even --force --yes must not replace the image or a build input, including the packaged defaults.
-            policy_path = policy_file.resolve()
-            for label, path in (('output image', output_file), ('application', application),
-                                ('init script', init_script if init_script is not None else DEFAULT_INIT_SCRIPT),
-                                ('signing key', signing_key),
-                                ('dependency bundle', dependency_bundle if dependency_bundle is not None
-                                 else DEFAULT_DEPENDENCY_BUNDLE)):
-                if path is not None and policy_path == Path(path).expanduser().resolve():
-                    raise ValueError('Release policy file must not overwrite the {}: {}'.format(label, policy_file))
-            if dependency_bundle is not None:
-                bundle_path = Path(dependency_bundle).expanduser().resolve()
-                if bundle_path.is_dir() and bundle_path in policy_path.parents:
-                    raise ValueError('Release policy file must not overwrite the dependency bundle: {}'.format(
-                        policy_file))
-            if policy_file.exists():
-                if not force:
-                    raise ValueError('Release policy file already exists: {}. Use --force to replace it'.format(
-                        policy_file))
-                user_confirmation('Replace the existing release policy at {} after a successful build?'.format(
-                    policy_file), yes)
+        policy_file = resolve_policy_file(Path(output_file).expanduser(), release_policy_file, {
+            'output image': output_file,
+            'application': application,
+            'init script': init_script if init_script is not None else DEFAULT_INIT_SCRIPT,
+            'signing key': signing_key,
+            'dependency bundle': dependency_bundle if dependency_bundle is not None else DEFAULT_DEPENDENCY_BUNDLE,
+        }, force, yes)
     except (OSError, ValueError) as error:
         raise CLIError('Unable to create Enclave image: {}'.format(error)) from error
     bundle = Path(dependency_bundle).expanduser() if dependency_bundle is not None else DEFAULT_DEPENDENCY_BUNDLE
@@ -90,10 +64,7 @@ def create_enclave(cmd: AzCliCommand, output_file: str, application: str, worksp
             'or supply --dependency-bundle with a trusted archive '
             'or bundle directory.'.format(bundle))
     if enable_guest_debug:
-        logger.warning(
-            'Debug mode is enabled. Secure Key Release (SKR) policies that require a non-debug enclave '
-            'will deny key release. For testing, ensure your SKR policy explicitly allows debug-enabled '
-            'enclaves; do not use debug mode in production.')
+        logger.warning('Debug mode is enabled; do not use debug mode in production.')
     try:
         result = build_igvm(
             dependency_bundle=bundle,
@@ -114,23 +85,26 @@ def create_enclave(cmd: AzCliCommand, output_file: str, application: str, worksp
         if error.workspace is not None:
             detail += '\nBuild workspace available at: {}'.format(error.workspace)
         raise CLIError(detail) from error
-    response = {'igvm': str(result.igvm), 'measurements': result.measurements}
-    if policy_file is not None:
-        response['releasePolicy'] = _write_release_policy(policy_file, result, force)
-    return response
+    return {'igvm': str(result.igvm), 'measurements': result.measurements,
+            'releasePolicy': _write_release_policy(policy_file, configuration.isolation_type, result,
+                                                   enable_guest_debug, force)}
 
 
-def _write_release_policy(policy_file: Path, result, force: bool) -> str:
+def _write_release_policy(policy_file: Path, isolation_type, result, debug: bool, force: bool) -> str:
     """Write the image's release policy template and return its absolute path."""
-    from ._release_policy import release_policy
+    from ._release_policy import release_policy, write_release_policy
+    measurement = result.measurements.get(str(isolation_type))
     try:
-        with policy_file.open('w' if force else 'x', encoding='utf-8') as stream:
-            json.dump(release_policy(result.measurements['snp']), stream, indent=2)
-            stream.write('\n')
-    except OSError as error:
-        raise CLIError('Created {} (SNP measurement {}), but unable to write the release policy: {}'.format(
-            result.igvm, result.measurements['snp'], error)) from error
-    return str(policy_file.resolve())
+        path = write_release_policy(policy_file, release_policy(isolation_type, measurement, debug), force)
+    except (OSError, ValueError) as error:
+        raise CLIError('Created {} ({} measurement {}), but unable to write the release policy: {}'.format(
+            result.igvm, str(isolation_type).upper(), measurement, error)) from error
+    message = ('Wrote release policy template to {}. Replace <MAA_URL> with your attestation provider URL '
+               'before applying it.').format(path)
+    if debug:
+        message += ' This policy allows a debug enclave; never apply it to a production key.'
+    logger.warning(message)
+    return path
 
 
 def _instance_result(state: dict) -> dict:

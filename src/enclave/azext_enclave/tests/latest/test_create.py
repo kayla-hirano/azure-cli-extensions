@@ -21,7 +21,7 @@ import tempfile
 from types import SimpleNamespace
 from typing import Callable
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from azure.cli.core import get_default_cli
 from knack.util import CLIError
@@ -98,20 +98,20 @@ class CreateCommandTest(unittest.TestCase):
                          '--output', 'json'] + bundle_args + flags,
                         out_file=output)
                 self.assertEqual(code, 0, str(cli.result.error))
-                expected = {'igvm': 'image.igvm', 'measurements': self.measurements}
-                if not enable_guest_debug:
-                    expected['releasePolicy'] = str(Path('image.policy.json').resolve())
+                expected = {'igvm': 'image.igvm', 'measurements': self.measurements,
+                            'releasePolicy': str(Path('image.policy.json').resolve())}
                 self.assertEqual(json.loads(output.getvalue()), expected)
                 self.assertIs(build.call_args.kwargs['enable_guest_debug'], enable_guest_debug)
                 self.assertIs(build.call_args.kwargs['keep_intermediates'], keep_intermediates)
                 self.assertIsNone(build.call_args.kwargs['workspace'])
+                policy_message = ('Wrote release policy template to {}. Replace <MAA_URL> with your attestation '
+                                  'provider URL before applying it.').format(Path('image.policy.json').resolve())
                 if enable_guest_debug:
-                    warning.assert_called_once_with(
-                        'Debug mode is enabled. Secure Key Release (SKR) policies that require a non-debug enclave '
-                        'will deny key release. For testing, ensure your SKR policy explicitly allows debug-enabled '
-                        'enclaves; do not use debug mode in production.')
+                    self.assertEqual(warning.call_args_list, [
+                        call('Debug mode is enabled; do not use debug mode in production.'),
+                        call(policy_message + ' This policy allows a debug enclave; never apply it to a production key.')])
                 else:
-                    warning.assert_not_called()
+                    warning.assert_called_once_with(policy_message)
                 self.assertEqual(build.call_args.kwargs['dependency_bundle'],
                                  Path('bundle') if flags else packaged)
                 self.assertEqual(build.call_args.kwargs['application'], Path('my-app'))

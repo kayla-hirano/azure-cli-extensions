@@ -16,8 +16,11 @@ from unittest.mock import patch
 from knack.util import CLIError
 
 from azext_enclave import _image_builder as builder
-from azext_enclave import custom
+from azext_enclave import _release_policy, custom
+from azext_enclave._isolation import IsolationType
 from azext_enclave._release_policy import release_policy
+
+SNP = IsolationType.SNP
 
 
 class ReleasePolicyTest(unittest.TestCase):
@@ -40,7 +43,7 @@ class ReleasePolicyTest(unittest.TestCase):
                                      dependency_bundle='bundle', **kwargs)
 
     def test_policy_rules(self) -> None:
-        self.assertEqual(release_policy('AB' * 48), {'version': '1.0.0', 'anyOf': [{
+        self.assertEqual(release_policy(SNP, 'AB' * 48), {'version': '1.0.0', 'anyOf': [{
             'authority': '<MAA_URL>',
             'allOf': [
                 {'claim': 'x-ms-attestation-type', 'equals': 'sevsnpvm'},
@@ -50,36 +53,52 @@ class ReleasePolicyTest(unittest.TestCase):
                 {'claim': 'x-ms-sevsnpvm-launchmeasurement', 'equals': 'ab' * 48},
             ]}]})
 
+    def test_debug_policy_allows_only_debug_change(self) -> None:
+        normal, debug = release_policy(SNP, 'AB' * 48), release_policy(SNP, 'AB' * 48, debug=True)
+        self.assertEqual(debug['anyOf'][0]['allOf'][1], {'claim': 'x-ms-sevsnpvm-is-debuggable', 'equals': True})
+        del normal['anyOf'][0]['allOf'][1], debug['anyOf'][0]['allOf'][1]
+        self.assertEqual(normal, debug)
+
+    def test_unsupported_isolation_type(self) -> None:
+        with self.assertRaisesRegex(ValueError, 'not supported for isolation type: tdx'):
+            release_policy('tdx', 'AB' * 48)
+
     def test_default_policy_next_to_image(self) -> None:
-        result = self.create()
+        with patch.object(custom.logger, 'warning') as warning:
+            result = self.create()
         self.assertEqual(result, {'igvm': 'image.igvm', 'measurements': {'snp': 'AB' * 48},
                                   'releasePolicy': str(self.default.resolve())})
-        self.assertEqual(json.loads(self.default.read_text()), release_policy('AB' * 48))
+        self.assertEqual(json.loads(self.default.read_text()), release_policy(SNP, 'AB' * 48))
+        warning.assert_called_once_with(
+            'Wrote release policy template to {}. Replace <MAA_URL> with your attestation provider URL '
+            'before applying it.'.format(self.default.resolve()))
 
     def test_chosen_path(self) -> None:
         result = self.create(release_policy_file='policy.json')
         self.assertEqual(result['releasePolicy'], str(Path('policy.json').resolve()))
-        self.assertEqual(json.loads(Path('policy.json').read_text()), release_policy('AB' * 48))
+        self.assertEqual(json.loads(Path('policy.json').read_text()), release_policy(SNP, 'AB' * 48))
         self.assertFalse(self.default.exists())
 
-    def test_debug_image_has_no_policy(self) -> None:
+    def test_debug_image_gets_debug_policy(self) -> None:
         self.cmd.cli_ctx.data['safe_params'] = ['--debug']
-        result = self.create()
-        self.build.assert_called_once()
-        self.assertNotIn('releasePolicy', result)
-        self.assertFalse(self.default.exists())
+        for kwargs, path in (({}, self.default), ({'release_policy_file': 'debug.json'}, Path('debug.json'))):
+            with self.subTest(kwargs=kwargs), patch.object(custom.logger, 'warning') as warning:
+                result = self.create(**kwargs)
+                self.assertEqual(result['releasePolicy'], str(path.resolve()))
+                self.assertEqual(json.loads(path.read_text()), release_policy(SNP, 'AB' * 48, debug=True))
+                self.assertIn('never apply it to a production key', warning.call_args.args[0])
 
     def test_force_replaces_policy_after_confirmation(self) -> None:
         self.default.write_text('old')
-        with patch.object(custom, 'user_confirmation') as confirm:
+        with patch.object(_release_policy, 'user_confirmation') as confirm:
             self.create(force=True, yes=True)
         confirm.assert_called_once()
         self.assertTrue(confirm.call_args.args[1])
-        self.assertEqual(json.loads(self.default.read_text()), release_policy('AB' * 48))
+        self.assertEqual(json.loads(self.default.read_text()), release_policy(SNP, 'AB' * 48))
 
     def test_declined_replacement_changes_nothing(self) -> None:
         self.default.write_text('old')
-        with patch.object(custom, 'user_confirmation', side_effect=CLIError('Operation cancelled.')), \
+        with patch.object(_release_policy, 'user_confirmation', side_effect=CLIError('Operation cancelled.')), \
                 self.assertRaisesRegex(CLIError, 'cancelled'):
             self.create(force=True)
         self.build.assert_not_called()
@@ -87,12 +106,10 @@ class ReleasePolicyTest(unittest.TestCase):
 
     def test_rejected_before_build(self) -> None:
         self.default.write_text('keep')
-        for kwargs, debug, message in (
-                ({}, False, 'already exists'),
-                ({'release_policy_file': 'missing/policy.json'}, False, 'directory does not exist'),
-                ({'release_policy_file': 'image.igvm', 'force': True}, False, 'must not overwrite the output image'),
-                ({'release_policy_file': 'new.json'}, True, 'non-debug')):
-            self.cmd.cli_ctx.data['safe_params'] = ['--debug'] if debug else []
+        for kwargs, message in (
+                ({}, 'already exists'),
+                ({'release_policy_file': 'missing/policy.json'}, 'directory does not exist'),
+                ({'release_policy_file': 'image.igvm', 'force': True}, 'must not overwrite the output image')):
             with self.subTest(kwargs=kwargs), self.assertRaisesRegex(CLIError, message):
                 self.create(**kwargs)
         self.build.assert_not_called()

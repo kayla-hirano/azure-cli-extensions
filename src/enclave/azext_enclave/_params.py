@@ -40,7 +40,7 @@ def load_arguments(self, _):
         context.argument('release_policy_file',
                          help='Path for the Key Vault key release policy template. Defaults to the output path '
                               'with a .policy.json extension, for example approved.policy.json. '
-                              'Cannot be combined with --debug. Use --force to replace an existing file.')
+                              'Use --force to replace an existing file.')
         context.argument('keep_intermediates', action='store_true',
                          help='Keep the private build directory and stage logs on success. '
                               'Failures retain them automatically; the retained path is reported.')
