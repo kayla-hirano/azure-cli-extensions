@@ -39,6 +39,7 @@ class CreateCommandTest(unittest.TestCase):
     def setUp(self) -> None:
         self.cmd = SimpleNamespace(cli_ctx=SimpleNamespace(data={'safe_params': []}))
         self.measurements = {'snp': 'AB' * 48}
+        self.image_sha256 = 'a' * 64
         # create writes a release policy next to the output, so keep relative outputs in a temporary directory.
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -49,12 +50,13 @@ class CreateCommandTest(unittest.TestCase):
         """Map the supplied application and default build settings while preserving the result shape."""
         image = Path('published.igvm').resolve()
         with patch.object(builder, 'build_igvm',
-                          return_value=builder.IgvmBuildResult(image, self.measurements)) as build, \
+                          return_value=builder.IgvmBuildResult(image, self.measurements, self.image_sha256)) as build, \
                 patch.object(builder, 'validate_build_configuration',
                              wraps=builder.validate_build_configuration) as validate:
             result = custom.create_enclave(
                 self.cmd, 'image.igvm', application='my-app', workspace='work', dependency_bundle='bundle')
         self.assertEqual(result, {'igvm': str(image), 'measurements': self.measurements,
+                                  'measurementsFile': str(Path('image.measurements.json').resolve()),
                                   'releasePolicy': str(Path('image.policy.json').resolve())})
         self.assertEqual(json.loads(json.dumps(result)), result)
         validate.assert_called_once_with(load_isolation(), isolation_options=None, enable_guest_debug=False)
@@ -68,7 +70,8 @@ class CreateCommandTest(unittest.TestCase):
     def test_signing_and_workspace_override(self) -> None:
         """Forward caller signing, init-script, and workspace choices without enabling guest debugging."""
         with patch.object(builder, 'build_igvm',
-                          return_value=builder.IgvmBuildResult(Path('signed.igvm'), self.measurements)) as build:
+                          return_value=builder.IgvmBuildResult(
+                              Path('signed.igvm'), self.measurements, self.image_sha256)) as build:
             custom.create_enclave(self.cmd, 'signed.igvm', application='my-app',
                                   workspace='work', dependency_bundle='bundle',
                                   init_script='init', signing_key='private.pem')
@@ -84,6 +87,7 @@ class CreateCommandTest(unittest.TestCase):
                 (['--keep-intermediates'], False, True), (['--keep-intermediates', '--debug'], True, True)):
             with self.subTest(flags=flags), tempfile.TemporaryDirectory() as directory:
                 Path('image.policy.json').unlink(missing_ok=True)  # written by the previous iteration's create
+                Path('image.measurements.json').unlink(missing_ok=True)
                 cli = create_cli(directory)
                 output = io.StringIO()
                 packaged = Path(directory) / 'dependency-bundle.tar.gz'
@@ -92,13 +96,14 @@ class CreateCommandTest(unittest.TestCase):
                 with patch.object(custom, 'DEFAULT_DEPENDENCY_BUNDLE', packaged), \
                         patch.object(custom.logger, 'warning') as warning, \
                         patch.object(builder, 'build_igvm', return_value=builder.IgvmBuildResult(
-                        Path('image.igvm'), self.measurements)) as build:
+                        Path('image.igvm'), self.measurements, self.image_sha256)) as build:
                     code = cli.invoke(
                         ['enclave', 'create', '--application', 'my-app', '--output-file', 'image.igvm',
                          '--output', 'json'] + bundle_args + flags,
                         out_file=output)
                 self.assertEqual(code, 0, str(cli.result.error))
-                expected = {'igvm': 'image.igvm', 'measurements': self.measurements}
+                expected = {'igvm': 'image.igvm', 'measurements': self.measurements,
+                            'measurementsFile': str(Path('image.measurements.json').resolve())}
                 if not enable_guest_debug:
                     expected['releasePolicy'] = str(Path('image.policy.json').resolve())
                 self.assertEqual(json.loads(output.getvalue()), expected)
@@ -157,7 +162,8 @@ class CreateCommandTest(unittest.TestCase):
         self.assertIn(b'echo "Starting enclave application"\n', script)
         self.assertIn(b'exec /bin/enclave_app serve-vsock 4050\n', script)
         with patch.object(builder, 'build_igvm',
-                          return_value=builder.IgvmBuildResult(Path('image.igvm'), self.measurements)) as build:
+                          return_value=builder.IgvmBuildResult(
+                              Path('image.igvm'), self.measurements, self.image_sha256)) as build:
             custom.create_enclave(
                 self.cmd, 'image.igvm', application='my-app', workspace='work', dependency_bundle='bundle')
         self.assertIsNone(build.call_args.kwargs['init_script'])
@@ -169,7 +175,7 @@ class CreateCommandTest(unittest.TestCase):
             archive.write_bytes(b'archive selection is validated by the builder')
             with patch.object(custom, 'DEFAULT_DEPENDENCY_BUNDLE', archive), \
                     patch.object(builder, 'build_igvm', return_value=builder.IgvmBuildResult(
-                        Path('image.igvm'), self.measurements)) as build:
+                        Path('image.igvm'), self.measurements, self.image_sha256)) as build:
                 custom.create_enclave(self.cmd, 'image.igvm', application='my-app', workspace='work')
             self.assertEqual(build.call_args.kwargs['dependency_bundle'], archive)
 
@@ -224,7 +230,7 @@ class CreateCommandTest(unittest.TestCase):
             dependencies = builder._dependencies(extracted.resolve())
             self.assertIn('igvmfilegen', dependencies)
         with patch.object(builder, 'build_igvm', return_value=builder.IgvmBuildResult(
-                Path('image.igvm'), self.measurements)) as build:
+                Path('image.igvm'), self.measurements, self.image_sha256)) as build:
             custom.create_enclave(self.cmd, 'image.igvm', application='my-app', workspace='work')
         self.assertEqual(build.call_args.kwargs['dependency_bundle'], custom.DEFAULT_DEPENDENCY_BUNDLE)
 
@@ -233,7 +239,7 @@ class CreateCommandTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             cli = create_cli(directory)
             with patch.object(builder, 'build_igvm', return_value=builder.IgvmBuildResult(
-                    Path('image.igvm'), self.measurements)) as build:
+                    Path('image.igvm'), self.measurements, self.image_sha256)) as build:
                 code = cli.invoke(
                     ['enclave', 'create', '--workspace', 'work', '--output-file', 'image.igvm',
                      '--application', 'custom-app', '--init-script', 'custom-init'],
@@ -245,7 +251,7 @@ class CreateCommandTest(unittest.TestCase):
     def test_archive_override_is_forwarded_without_requiring_packaged_bundle(self) -> None:
         """Forward an explicit dependency archive without requiring the default packaged bundle."""
         with patch.object(builder, 'build_igvm', return_value=builder.IgvmBuildResult(
-                Path('image.igvm'), self.measurements)) as build:
+                Path('image.igvm'), self.measurements, self.image_sha256)) as build:
             custom.create_enclave(
                 self.cmd, 'image.igvm', application='my-app', workspace='work', dependency_bundle='custom.tar.gz')
         self.assertEqual(build.call_args.kwargs['dependency_bundle'], Path('custom.tar.gz'))
@@ -458,6 +464,7 @@ class ImageBuilderTest(unittest.TestCase):
             result = self.inputs.build()
         self.assertEqual(result.igvm, self.inputs.output)
         self.assertEqual(result.measurements, {'snp': self.inputs.measurement})
+        self.assertEqual(result.igvm_sha256, hashlib.sha256(b'unsigned image').hexdigest())
         self.assertEqual(self.inputs.output.read_bytes(), b'unsigned image')
         self.assertEqual(list(self.inputs.workspace.iterdir()), [])
         self.assertEqual(list(self.inputs.output.parent.iterdir()), [self.inputs.output])

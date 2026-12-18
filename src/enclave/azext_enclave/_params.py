@@ -43,6 +43,9 @@ def load_arguments(self, _):
                          help='Replace an existing output image and release policy after a successful build.')
         context.argument('yes', options_list=['--yes', '-y'], action='store_true',
                          help='Approve --force replacement without prompting.')
+    with self.argument_context('enclave status') as context:
+        context.argument('name', options_list=['--name', '-n'],
+                         help='Exact full retained-instance name returned by launch. Omit to list instances.')
     for command in ('enclave launch', 'enclave destroy'):
         with self.argument_context(command) as context:
             context.argument('timeout', type=float, help='Operation timeout in seconds.')

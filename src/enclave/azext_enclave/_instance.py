@@ -168,6 +168,22 @@ def alive(record: dict) -> bool:
     return isinstance(pid, int) and pid > 1 and identity(pid) == record
 
 
+def observe_process(record: Optional[dict]) -> dict:
+    """Describe a saved process identity without signaling it."""
+    if record is None:
+        return {'state': 'not-recorded', 'pid': None, 'reason': None}
+    try:
+        current = identity(record['pid'])
+    except (OSError, IndexError, ValueError) as error:
+        return {'state': 'unavailable', 'pid': record['pid'], 'reason': str(error)}
+    if current is None:
+        return {'state': 'exited', 'pid': record['pid'], 'reason': None}
+    if current != record:
+        return {'state': 'identity-mismatch', 'pid': record['pid'],
+                'reason': 'PID no longer matches the recorded process identity'}
+    return {'state': 'alive', 'pid': record['pid'], 'reason': None}
+
+
 def stop_owned(record: dict, timeout: float = 10) -> None:
     """Apply bounded TERM/KILL recovery only while the recorded process identity matches."""
     # PID plus boot/start/command identity prevents cleanup from signaling a reused PID.

@@ -48,6 +48,7 @@ class IgvmBuildResult(NamedTuple):
 
     igvm: Path
     measurements: Dict[str, str]
+    igvm_sha256: str
 
 
 class IgvmBuildError(RuntimeError):
@@ -685,8 +686,11 @@ def build_igvm(
             delete=False,
         ) as destination:
             staged_output = Path(destination.name)
+            image_digest = hashlib.sha256()
             with generated.open("rb") as source:
-                shutil.copyfileobj(source, destination)
+                for block in iter(lambda: source.read(1024 * 1024), b""):
+                    destination.write(block)
+                    image_digest.update(block)
         staged_output.chmod(0o644)
         if replace_output:
             if not keep_intermediates:
@@ -704,7 +708,7 @@ def build_igvm(
             os.link(staged_output, result)
         if logger is not None:
             logger.info("Created IGVM: %s", result)
-        return IgvmBuildResult(result, measurements)
+        return IgvmBuildResult(result, measurements, image_digest.hexdigest())
     except IgvmBuildError as error:
         failure = error
         error.workspace = work

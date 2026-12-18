@@ -5,6 +5,7 @@
 
 """Exercise launch, destroy, and failure recovery without a real L2 boot."""
 
+import json
 import os
 import tempfile
 from dataclasses import replace
@@ -156,6 +157,7 @@ class LifecycleTest(LinuxFilesystemTest):
                 for name in ('openvmm', 'supervisor', 'com1')
             })
             self.assertEqual(result['instance_file'], str(self.directory / 'instance.json'))
+            self.assertNotIn('expected_measurement', result)
             self.assertNotIn('response_file', result)
             self.assertNotIn('attestation_verified', result)
             self.assertEqual({entry.name for entry in self.directory.iterdir()},

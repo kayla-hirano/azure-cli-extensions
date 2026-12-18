@@ -31,7 +31,7 @@ class ReleasePolicyTest(unittest.TestCase):
         os.chdir(directory.name)
         self.default = Path('image.policy.json')
         build = patch.object(builder, 'build_igvm', return_value=builder.IgvmBuildResult(
-            Path('image.igvm'), {'snp': 'AB' * 48}))
+            Path('image.igvm'), {'snp': 'AB' * 48}, 'a' * 64))
         self.build = build.start()
         self.addCleanup(build.stop)
 
@@ -53,12 +53,20 @@ class ReleasePolicyTest(unittest.TestCase):
     def test_default_policy_next_to_image(self) -> None:
         result = self.create()
         self.assertEqual(result, {'igvm': 'image.igvm', 'measurements': {'snp': 'AB' * 48},
+                                  'measurementsFile': str(Path('image.measurements.json').resolve()),
                                   'releasePolicy': str(self.default.resolve())})
         self.assertEqual(json.loads(self.default.read_text()), release_policy('AB' * 48))
+        record = json.loads(Path('image.measurements.json').read_text())
+        self.assertEqual(record, {
+            'schema_version': 1,
+            'igvm_sha256': 'a' * 64,
+            'measurements': {'snp': 'ab' * 48},
+        })
 
     def test_chosen_path(self) -> None:
         result = self.create(release_policy_file='policy.json')
         self.assertEqual(result['releasePolicy'], str(Path('policy.json').resolve()))
+        self.assertEqual(result['measurementsFile'], str(Path('image.measurements.json').resolve()))
         self.assertEqual(json.loads(Path('policy.json').read_text()), release_policy('AB' * 48))
         self.assertFalse(self.default.exists())
 
@@ -67,6 +75,7 @@ class ReleasePolicyTest(unittest.TestCase):
         result = self.create()
         self.build.assert_called_once()
         self.assertNotIn('releasePolicy', result)
+        self.assertEqual(result['measurementsFile'], str(Path('image.measurements.json').resolve()))
         self.assertFalse(self.default.exists())
 
     def test_force_replaces_policy_after_confirmation(self) -> None:
@@ -97,6 +106,15 @@ class ReleasePolicyTest(unittest.TestCase):
                 self.create(**kwargs)
         self.build.assert_not_called()
         self.assertEqual(self.default.read_text(), 'keep')
+
+    def test_measurement_record_conflicts_and_existing_file_are_rejected_before_build(self) -> None:
+        Path('image.measurements.json').write_text('keep')
+        with self.assertRaisesRegex(CLIError, 'Measurement record must not overwrite the release policy'):
+            self.create(release_policy_file='image.measurements.json', force=True, yes=True)
+        with self.assertRaisesRegex(CLIError, 'Output sidecar already exists.*--force'):
+            self.create()
+        self.build.assert_not_called()
+        self.assertEqual(Path('image.measurements.json').read_text(), 'keep')
 
     def test_never_overwrites_inputs_or_image(self) -> None:
         for name in ('my-app', 'init.sh', 'key.pem', 'bundle', 'image.igvm'):

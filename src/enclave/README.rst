@@ -199,7 +199,7 @@ with GNU cpio and gzip installed::
      - Retain the private build directory and stage logs after success. Disabled by default.
    * - ``--force``
      - No
-     - Replace an existing output image and release policy after a successful build, with confirmation.
+     - Replace an existing output image, release policy, and measurement record after a successful build, with confirmation.
        Disabled by default.
    * - ``--yes``, ``-y``
      - No
@@ -227,6 +227,15 @@ The packaged inputs are under ``azext_enclave/dependencies/``:
 
 Guest debugging is disabled by default, regardless of the bundle's setting.
 ``--debug`` also shows intermediate paths.
+
+Create writes a measurement record next to the image, for example
+``approved.measurements.json`` for ``approved.igvm``, and returns its path as
+``measurementsFile``. The record contains the expected SNP launch measurement
+and a SHA-256 of the final image. ``az enclave status --name`` shows the
+measurement only when that hash matches the image hash recorded at launch.
+Only images built by ``az enclave create`` have this record, so other IGVM
+files show the measurement as unavailable. Keep the record next to the image;
+if it is moved or replaced after launch, status also reports it as unavailable.
 
 Create also writes a Key Vault key release policy template next to the image,
 for example ``approved.policy.json`` for ``approved.igvm``, and returns its path
@@ -286,6 +295,23 @@ the exact full name, never a prefix.
 Currently, only one Enclave-managed enclave may be active on an L1, even with
 different names. Without replacement, the existing runtime must stop before
 another launch can succeed.
+
+Status
+~~~~~~
+
+Inspect retained instances and host-slot observations without changing state.
+Run as root on the same L1 host. JSON is the default output; ``--output table``
+shows one summary row per retained instance. Use ``--query`` or JSON output for
+details. With ``--name``, status shows the expected SNP measurement from the
+``.measurements.json`` record next to the launched image when it matches the
+image hash recorded at launch::
+
+    sudo az enclave status --output table
+    sudo az enclave status --name "$ENCLAVE_NAME"
+
+Status distinguishes the recorded lifecycle state from observed process
+identities. It is not a guest health check, does not call OpenVMM or the guest,
+and does not acquire locks or perform cleanup.
 
 Destroy
 ~~~~~~~

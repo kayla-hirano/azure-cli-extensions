@@ -6,6 +6,8 @@
 """Expose Enclave command handlers while keeping build and lifecycle logic out of CLI registration."""
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -60,14 +62,22 @@ def create_enclave(cmd: AzCliCommand, output_file: str, application: str, worksp
         elif not enable_guest_debug:
             # Next to the image; the build creates the output directory if needed.
             policy_file = output.with_name(output.stem + '.policy.json')
+        measurement_file = output.with_name(output.stem + '.measurements.json')
+        protected_paths = (
+            ('output image', output_file),
+            ('application', application),
+            ('init script', init_script if init_script is not None else DEFAULT_INIT_SCRIPT),
+            ('signing key', signing_key),
+            ('dependency bundle', dependency_bundle if dependency_bundle is not None
+             else DEFAULT_DEPENDENCY_BUNDLE),
+        )
+        for label, path in protected_paths:
+            if path is not None and measurement_file.resolve() == Path(path).expanduser().resolve():
+                raise ValueError('Measurement record must not overwrite the {}: {}'.format(label, measurement_file))
         if policy_file is not None:
             # Even --force --yes must not replace the image or a build input, including the packaged defaults.
             policy_path = policy_file.resolve()
-            for label, path in (('output image', output_file), ('application', application),
-                                ('init script', init_script if init_script is not None else DEFAULT_INIT_SCRIPT),
-                                ('signing key', signing_key),
-                                ('dependency bundle', dependency_bundle if dependency_bundle is not None
-                                 else DEFAULT_DEPENDENCY_BUNDLE)):
+            for label, path in protected_paths:
                 if path is not None and policy_path == Path(path).expanduser().resolve():
                     raise ValueError('Release policy file must not overwrite the {}: {}'.format(label, policy_file))
             if dependency_bundle is not None:
@@ -75,12 +85,22 @@ def create_enclave(cmd: AzCliCommand, output_file: str, application: str, worksp
                 if bundle_path.is_dir() and bundle_path in policy_path.parents:
                     raise ValueError('Release policy file must not overwrite the dependency bundle: {}'.format(
                         policy_file))
-            if policy_file.exists():
-                if not force:
-                    raise ValueError('Release policy file already exists: {}. Use --force to replace it'.format(
-                        policy_file))
-                user_confirmation('Replace the existing release policy at {} after a successful build?'.format(
-                    policy_file), yes)
+        if policy_file is not None and policy_file.resolve() == measurement_file.resolve():
+            raise ValueError('Measurement record must not overwrite the release policy file: {}'.format(
+                measurement_file))
+        if dependency_bundle is not None:
+            bundle_path = Path(dependency_bundle).expanduser().resolve()
+            if bundle_path.is_dir() and bundle_path in measurement_file.resolve().parents:
+                raise ValueError('Measurement record must not be written inside the dependency bundle: {}'.format(
+                    measurement_file))
+        existing_sidecars = [str(path) for path in (policy_file, measurement_file)
+                             if path is not None and os.path.lexists(path)]
+        if existing_sidecars:
+            if not force:
+                raise ValueError('Output sidecar already exists: {}. Use --force to replace it'.format(
+                    ', '.join(existing_sidecars)))
+            user_confirmation('Replace existing output sidecar(s) after a successful build: {}?'.format(
+                ', '.join(existing_sidecars)), yes)
     except (OSError, ValueError) as error:
         raise CLIError('Unable to create Enclave image: {}'.format(error)) from error
     bundle = Path(dependency_bundle).expanduser() if dependency_bundle is not None else DEFAULT_DEPENDENCY_BUNDLE
@@ -115,9 +135,55 @@ def create_enclave(cmd: AzCliCommand, output_file: str, application: str, worksp
             detail += '\nBuild workspace available at: {}'.format(error.workspace)
         raise CLIError(detail) from error
     response = {'igvm': str(result.igvm), 'measurements': result.measurements}
+    response['measurementsFile'] = _write_measurement_record(measurement_file, result, force)
     if policy_file is not None:
         response['releasePolicy'] = _write_release_policy(policy_file, result, force)
     return response
+
+
+def _write_measurement_record(measurement_file: Path, result, force: bool) -> str:
+    """Atomically save create's expected measurement bound to the published image hash."""
+    record = {
+        'schema_version': 1,
+        'igvm_sha256': result.igvm_sha256,
+        'measurements': {
+            name: value.lower() if name == 'snp' else value
+            for name, value in result.measurements.items()
+        },
+    }
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+                mode='w', encoding='utf-8', prefix='.' + measurement_file.name + '-',
+                suffix='.tmp', dir=str(measurement_file.parent), delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(record, stream, sort_keys=True)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.chmod(0o644)
+        if force:
+            os.replace(str(temporary), str(measurement_file))
+        else:
+            os.link(str(temporary), str(measurement_file))
+            temporary.unlink()
+        if os.name == 'posix':
+            descriptor = os.open(str(measurement_file.parent), os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+    except OSError as error:
+        raise CLIError(
+            'Created {} (SNP measurement {}), but unable to write measurement record {}: {}'.format(
+                result.igvm, result.measurements.get('snp', 'unavailable'), measurement_file, error)) from error
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+    return str(measurement_file.resolve())
 
 
 def _write_release_policy(policy_file: Path, result, force: bool) -> str:
@@ -160,3 +226,14 @@ def destroy_enclave(name: str, timeout: float = 30, discard_logs: bool = False) 
         return destroy(name, timeout, discard_logs)
     except (OSError, ValueError, KeyError) as error:
         raise CLIError('Unable to destroy Enclave instance: {}'.format(error)) from error
+
+
+def status_enclave(name: Optional[str] = None) -> dict:
+    """Return read-only retained instance and host-slot observations."""
+    from ._status import status
+    try:
+        return status(name)
+    except CLIError:
+        raise
+    except (OSError, ValueError, KeyError) as error:
+        raise CLIError('Unable to inspect Enclave status: {}'.format(error)) from error

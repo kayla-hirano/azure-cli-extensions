@@ -170,9 +170,14 @@ def launch(igvm: str, name_prefix: str = 'enclave', openvmm: str = 'openvmm',
         directory.mkdir(mode=0o700)
         sync_directory(directory.parent)
         state = {
-            'schema': 1, 'name': name, 'status': 'starting', 'igvm': str(image),
-            'openvmm': str(executable), 'directory': str(directory),
-            'openvmm_sha256': executable_digest, 'igvm_sha256': image_digest,
+            'schema': 1,
+            'name': name,
+            'status': 'starting',
+            'igvm': str(image),
+            'openvmm': str(executable),
+            'directory': str(directory),
+            'openvmm_sha256': executable_digest,
+            'igvm_sha256': image_digest,
             'expected_logs': [],
         }
         state.update(_instance_info(directory))

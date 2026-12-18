@@ -36,6 +36,7 @@ helps['enclave create'] = """
         Run in a Linux environment (including WSL) with GNU cpio and gzip. Root and Azure login are not required.
         Supply a prebuilt static x86-64 ELF binary with --application; no application is packaged with the extension.
         Saves an IGVM image and returns expected SNP launch measurements; does not launch an enclave.
+        Writes a .measurements.json record containing the final image SHA-256 and expected measurement.
         Existing outputs files are rejected unless --force is used.
         Failed or interrupted builds retain temporary files and logs automatically and report their location.
         Successful builds delete them unless --keep-intermediates is set.
@@ -89,4 +90,25 @@ helps['enclave destroy'] = """
         text: sudo az enclave destroy --name demo-01234567-89ab-4cde-8fab-0123456789ab
       - name: Destroy an instance and discard its unarchived logs.
         text: sudo az enclave destroy --name demo-01234567-89ab-4cde-8fab-0123456789ab --discard-logs
+"""
+
+helps['enclave status'] = """
+    type: command
+    short-summary: Inspect retained enclave instances without changing host state.
+    long-summary: >
+        Run as root on the same Linux L1 used for launch. Status reads retained instance records and observes process
+        identities and the host lock; it does not call OpenVMM, contact the guest, acquire locks, or perform cleanup.
+        Default output is JSON; use --output table for one summary row per retained instance. Use --query to select
+        detail fields. A reported running status is recorded lifecycle state, not a guest health check.
+        With --name, status shows the expected SNP measurement from the .measurements.json record next to the
+        launched image when its SHA-256 matches the image hash recorded at launch. Only images built with
+        az enclave create have this record; other IGVM files, or records moved or replaced after launch, report the
+        measurement as unavailable.
+    examples:
+      - name: List retained instances as a compact table.
+        text: sudo az enclave status --output table
+      - name: Inspect one exact instance and its saved measurement.
+        text: >
+            sudo az enclave status --name demo-01234567-89ab-4cde-8fab-0123456789ab
+            --query instances[0].expected_measurement
 """

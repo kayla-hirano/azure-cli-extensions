@@ -32,7 +32,7 @@ class EnclaveCommandTest(unittest.TestCase):
         loader = EnclaveCommandsLoader(cli_ctx=get_default_cli())
         command_table = loader.load_command_table([])
         self.assertEqual(set(command_table), {
-            'enclave setup', 'enclave create', 'enclave launch', 'enclave destroy'
+            'enclave setup', 'enclave create', 'enclave launch', 'enclave status', 'enclave destroy'
         })
 
     def test_command_arguments(self):
@@ -43,9 +43,10 @@ class EnclaveCommandTest(unittest.TestCase):
                                'output_file', 'signing_key', 'keep_intermediates', 'force', 'yes',
                                'release_policy_file'},
             'enclave launch': {'name_prefix', 'igvm', 'openvmm', 'timeout', 'allow_untested_runtime', 'force', 'yes'},
+            'enclave status': {'name'},
             'enclave destroy': {'name', 'timeout', 'discard_logs'},
         }
-        for command in ('enclave setup', 'enclave create', 'enclave launch', 'enclave destroy'):
+        for command in ('enclave setup', 'enclave create', 'enclave launch', 'enclave status', 'enclave destroy'):
             with self.subTest(command=command):
                 cli = get_default_cli()
                 cli.invocation = SimpleNamespace(data={'command_string': command})
@@ -57,7 +58,7 @@ class EnclaveCommandTest(unittest.TestCase):
 
     def test_command_help(self):
         """Validate help structure and advertised command examples without pinning prose."""
-        for action in ('setup', 'create', 'launch', 'destroy'):
+        for action in ('setup', 'create', 'launch', 'status', 'destroy'):
             command = 'enclave ' + action
             with self.subTest(command=command):
                 help_text = yaml.safe_load(helps[command])
@@ -72,6 +73,7 @@ class EnclaveCommandTest(unittest.TestCase):
                 table[command].load_arguments()
                 arguments = table[command].arguments
                 known_options = {option for arg in arguments.values() for option in arg.options_list}
+                known_options.update({'--output', '-o', '--query', '--debug', '--verbose'})
                 for example in help_text['examples']:
                     with self.subTest(example=example['name']):
                         tokens = shlex.split(example['text'])
@@ -119,6 +121,32 @@ class EnclaveCommandTest(unittest.TestCase):
         self.assertIsNot(result, state)
         self.assertEqual(state['supervisor'], supervisor)
 
+    def test_status_cli_uses_json_contract_and_table_transformer(self):
+        """Expose status JSON unchanged and render the compact table when requested."""
+        value = {
+            'schema_version': 1,
+            'host': {'slot': 'held', 'reason': None},
+            'instances': [{
+                'name': 'demo-01234567-89ab-4cde-8fab-0123456789ab',
+                'recorded_status': 'running',
+                'processes': {'supervisor': {'state': 'alive'}, 'openvmm': {'state': 'alive'}},
+            }],
+            'complete': True, 'issues': [],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            cli, output = create_cli(directory), io.StringIO()
+            with patch('azext_enclave._status.status', return_value=value):
+                code = cli.invoke(['enclave', 'status', '--output', 'json'], out_file=output)
+            self.assertEqual(code, 0, str(cli.result.error))
+            self.assertEqual(json.loads(output.getvalue()), value)
+
+            cli, output = create_cli(directory), io.StringIO()
+            with patch('azext_enclave._status.status', return_value=value):
+                code = cli.invoke(['enclave', 'status', '--output', 'table'], out_file=output)
+            self.assertEqual(code, 0, str(cli.result.error))
+            self.assertIn('demo-01234567-89ab-4cde-8fab-0123456789ab', output.getvalue())
+            self.assertIn('running', output.getvalue())
+
     def test_lifecycle_options_through_cli(self):
         """Exercise launch prefixes and explicit log discard through the CLI."""
         name = 'demo-01234567-89ab-4cde-8fab-0123456789ab'
@@ -159,7 +187,8 @@ class EnclaveCommandTest(unittest.TestCase):
                 if command == 'create':
                     args = args + ['--output-file', os.path.join(directory, 'image.igvm')]
                 result = ({'name': 'new'} if command == 'launch'
-                          else SimpleNamespace(igvm='image.igvm', measurements={'snp': 'AB' * 48}))
+                          else SimpleNamespace(igvm='image.igvm', measurements={'snp': 'AB' * 48},
+                                               igvm_sha256='a' * 64))
                 with patch(target, return_value=result) as operation:
                     code = cli.invoke(['enclave', command] + args + ['--force', '-y'], out_file=io.StringIO())
                 self.assertEqual(code, 0, str(cli.result.error))
